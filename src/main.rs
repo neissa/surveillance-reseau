@@ -141,6 +141,8 @@ struct Etat {
     annonces: BTreeMap<&'static str, u64>,   // annonces reçues depuis le lancement, par type d'écoute
     hotes_annonces: HashMap<String, String>, // MAC -> nom annoncé en DHCP par un appareil pas encore scanné
     maj: String,                             // étiquette de la mise à jour disponible, vide s'il n'y en a pas
+    reverifier: bool,                        // audit de tous les appareils demandé depuis la page, pas encore terminé
+    reveil: Option<Sender<()>>,              // pour lancer un scan sans attendre le prochain tour
     internet: Option<Vec<internet::Redirection>>, // redirections ouvertes sur la box, None si elle ne répond pas en UPnP
 }
 
@@ -824,7 +826,7 @@ fn un_tour() -> Result<(), Box<dyn Error>> {
     let maintenant = chrono::Local::now();
     let t = maintenant.format(FORMAT_DATE).to_string();
     let limite = (maintenant - chrono::Duration::seconds(AUDIT_S)).format(FORMAT_DATE).to_string();
-    let (mut ev, sans_nom, cibles) = {
+    let (mut ev, sans_nom, cibles, tous) = {
         let mut verrou = ETAT.lock().unwrap();
         let e = &mut *verrou;
         let ev = maj(&mut e.appareils, &vus, &t);
@@ -835,9 +837,10 @@ fn un_tour() -> Result<(), Box<dyn Error>> {
         }
         let paire = |(m, a): (&String, &Appareil)| (m.clone(), a.ip.clone());
         let sans_nom: Vec<_> = e.appareils.iter().filter(|(_, a)| a.en_ligne && a.hote.is_empty()).map(paire).collect();
+        let tous = e.reverifier; // demandé depuis la page : sans attendre l'heure de chaque appareil
         let cibles: Vec<_> =
-            e.appareils.iter().filter(|(m, a)| vus.contains_key(*m) && a.audit < limite).map(paire).collect();
-        (ev, sans_nom, cibles)
+            e.appareils.iter().filter(|(m, a)| vus.contains_key(*m) && (tous || a.audit < limite)).map(paire).collect();
+        (ev, sans_nom, cibles, tous)
     };
     // Hors verrou : la résolution de nom et l'audit peuvent bloquer plusieurs secondes.
     let hotes = par_map(&sans_nom, 32, |(_, ip)| nom_hote(ip));
@@ -845,6 +848,9 @@ fn un_tour() -> Result<(), Box<dyn Error>> {
 
     let mut verrou = ETAT.lock().unwrap();
     let e = &mut *verrou;
+    if tous {
+        e.reverifier = false; // la demande de la page est servie
+    }
     for ((mac, _), h) in sans_nom.iter().zip(hotes) {
         if let Some(a) = e.appareils.get_mut(mac) {
             a.hote = h;
@@ -933,7 +939,7 @@ fn api() -> String {
     let (appareils, journal) = (appareils_json(), journal_json(200));
     let e = ETAT.lock().unwrap();
     // la clé n'est donnée qu'à la page, servie sur cet ordinateur seulement ; elle n'apparaît dans aucun outil MCP
-    json!({"scan": e.scan, "erreur": e.erreur, "annonces": e.annonces, "version": VERSION, "maj": e.maj, "cle_api": *CLE_API,
+    json!({"scan": e.scan, "erreur": e.erreur, "annonces": e.annonces, "version": VERSION, "maj": e.maj, "cle_api": *CLE_API, "reverification": e.reverifier,
            "appareils": appareils, "journal": journal, "internet": internet::json(&e)})
     .to_string()
 }
@@ -1176,6 +1182,14 @@ fn servir() {
                 match chemin.as_str() {
                     _ if !lu => (400, "text/plain", String::new()),
                     "/nom" => (modifier(&serde_json::from_str(&corps).unwrap_or(Value::Null)), "text/plain", String::new()),
+                    "/audit" => {
+                        let mut e = ETAT.lock().unwrap();
+                        e.reverifier = true;
+                        if let Some(reveil) = &e.reveil {
+                            let _ = reveil.send(());
+                        }
+                        (202, "text/plain", String::new())
+                    }
                     "/maj" => {
                         mettre_a_jour();
                         (202, "text/plain", String::new())
@@ -1206,7 +1220,8 @@ fn main() {
     ecouter("mDNS", 5353, Some(Ipv4Addr::new(224, 0, 0, 251)), signe_de_vie, reveil.clone());
     ecouter("SSDP", 1900, Some(Ipv4Addr::new(239, 255, 255, 250)), lire_ssdp, reveil.clone());
     ecouter("CoIoT Shelly", 5683, Some(Ipv4Addr::new(224, 0, 1, 187)), signe_de_vie, reveil.clone());
-    ecouter("DHCP", 67, None, lire_dhcp, reveil);
+    ecouter("DHCP", 67, None, lire_dhcp, reveil.clone());
+    ETAT.lock().unwrap().reveil = Some(reveil);
     std::thread::spawn(move || boucle(attente));
     internet::surveiller();
     println!("Surveillance lancée : http://127.0.0.1:{PORT}  (Ctrl+C pour arrêter)");

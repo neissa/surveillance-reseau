@@ -145,6 +145,8 @@ async function charger(){
     d.scan?l.filter(a=>a.en_ligne).length+' en ligne · '+l.length+' connus · '+l.filter(a=>(a.risques||[]).length).length+' à risque · '+l.filter(a=>!a.confiance).length+' non reconnus · dernier scan '+d.scan.slice(11)+' · annonces reçues : '+(Object.entries(d.annonces).map(([k,n])=>k+' '+n).join(', ')||'aucune')+' · version '+d.version:'Premier scan en cours…';
   if(d.maj){const b=el('button','','Installer la version '+d.maj);$('resume').append(' ',b);
     b.onclick=()=>{b.disabled=true;fetch('/maj',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}}
+  const rv=el('button','',d.reverification?'Vérification en cours…':'Revérifier les risques');rv.disabled=d.reverification;$('resume').append(' ',rv);
+  rv.onclick=async()=>{rv.disabled=true;await fetch('/audit',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});charger()};
   options('fport','Tous les ports',l.flatMap(a=>a.ports));
   options('ffab','Tous les fabricants',l.map(a=>a.fabricant).filter(Boolean));
   lignes=l.map(a=>{
