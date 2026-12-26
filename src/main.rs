@@ -15,6 +15,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
+mod shelly_auth;
+
 /// Dossier des données (reseau.db, config.json, oui.csv) : premier argument, sinon dossier courant.
 static DOSSIER: LazyLock<std::path::PathBuf> =
     LazyLock::new(|| std::env::args().nth(1).unwrap_or_else(|| ".".into()).into());
@@ -30,18 +32,35 @@ const PAUSE_MIN: u64 = 15; // secondes minimum entre deux scans, même si des ap
 const ABSENCES_MAX: u32 = 3; // scans manqués avant « Déconnecté » (les téléphones en veille ratent des scans)
 const AUDIT_S: i64 = 3600; // secondes entre deux audits d'un même appareil
 
-/// Durée de conservation du journal, en jours : réglage `journal_jours` de config.json, lu au démarrage.
-/// Le fichier est créé avec la valeur par défaut s'il n'existe pas.
-static JOURNAL_JOURS: LazyLock<i64> = LazyLock::new(|| {
+/// Réglages de config.json, lus au démarrage. Le fichier est créé avec les valeurs par défaut s'il n'existe pas.
+#[derive(Deserialize)]
+#[serde(default)]
+struct Config {
+    journal_jours: i64,          // durée de conservation du journal, en jours
+    shelly_mot_de_passe: String, // mot de passe des Shelly, vide = aucun ; ne jamais l'afficher ni le journaliser
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { journal_jours: 365, shelly_mot_de_passe: String::new() }
+    }
+}
+
+static CONFIG: LazyLock<Config> = LazyLock::new(|| {
     let f = chemin("config.json");
     if !f.exists() {
-        let _ = std::fs::write(&f, "{\n  \"journal_jours\": 365\n}\n");
+        let _ = std::fs::write(&f, "{\n  \"journal_jours\": 365,\n  \"shelly_mot_de_passe\": \"\"\n}\n");
     }
-    let lu = std::fs::read_to_string(&f).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    lu.and_then(|v| v["journal_jours"].as_i64()).filter(|j| *j > 0).unwrap_or_else(|| {
-        eprintln!("config.json : « journal_jours » absent ou invalide, 365 jours utilisés");
-        365
-    })
+    let lu = std::fs::read_to_string(&f).ok().and_then(|s| serde_json::from_str::<Config>(&s).ok());
+    let mut c = lu.unwrap_or_else(|| {
+        eprintln!("config.json : illisible, réglages par défaut utilisés");
+        Config::default()
+    });
+    if c.journal_jours <= 0 {
+        eprintln!("config.json : « journal_jours » invalide, 365 jours utilisés");
+        c.journal_jours = 365;
+    }
+    c
 });
 const FORMAT_DATE: &str = "%Y-%m-%dT%H:%M:%S";
 
@@ -550,17 +569,14 @@ fn audit_shelly(ip: &str, r: &mut Audit) {
     };
     r.modele = format!("Shelly {}", texte(&["app", "model", "type"]));
     r.fw = texte(&["ver", "fw"]);
-    if !s[if gen2 { "auth_en" } else { "auth" }].as_bool().unwrap_or(false) {
+    let protege = s[if gen2 { "auth_en" } else { "auth" }].as_bool().unwrap_or(false);
+    if !protege {
         r.risques.push("Shelly sans mot de passe : pilotable par n'importe quel appareil du réseau".into());
     }
-    let nouveau = if gen2 {
-        http_json(&format!("http://{ip}/rpc/Shelly.CheckForUpdate"))["stable"]["version"].as_str().map(String::from)
-    } else {
-        let ota = http_json(&format!("http://{ip}/ota"));
-        ota["new_version"].as_str().filter(|_| ota["has_update"] == true).map(String::from)
-    };
-    if let Some(v) = nouveau {
-        r.risques.push(format!("Firmware pas à jour : {v} disponible"));
+    match shelly_auth::mise_a_jour(&AGENT, ip, gen2, protege, &CONFIG.shelly_mot_de_passe) {
+        Ok(Some(v)) => r.risques.push(format!("Mise à jour firmware disponible : {v}")),
+        Ok(None) => {}
+        Err(shelly_auth::Refuse) => r.risques.push("Mot de passe Shelly refusé (voir config.json)".into()),
     }
 }
 
@@ -791,7 +807,7 @@ fn un_tour() -> Result<(), Box<dyn Error>> {
     }
     let base = DB.lock().unwrap();
     enregistrer(&base, &e.appareils, &t, &ev)?;
-    purger(&base, *JOURNAL_JOURS)?;
+    purger(&base, CONFIG.journal_jours)?;
     e.scan = t;
     e.erreur.clear();
     Ok(())
@@ -1035,7 +1051,7 @@ fn servir() {
 }
 
 fn main() {
-    LazyLock::force(&JOURNAL_JOURS); // lit (ou crée) config.json dès le lancement
+    LazyLock::force(&CONFIG); // lit (ou crée) config.json dès le lancement
     let (reveil, attente) = std::sync::mpsc::channel();
     let signe_de_vie: fn(&[u8]) -> Option<Indice> = |_| Some(Indice::default()); // seule l'IP source compte
     ecouter("mDNS", 5353, Some(Ipv4Addr::new(224, 0, 0, 251)), signe_de_vie, reveil.clone());
