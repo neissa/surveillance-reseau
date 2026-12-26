@@ -15,6 +15,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
+mod presence;
+
 /// Dossier des données (reseau.db, config.json, oui.csv) : premier argument, sinon dossier courant.
 static DOSSIER: LazyLock<std::path::PathBuf> =
     LazyLock::new(|| std::env::args().nth(1).unwrap_or_else(|| ".".into()).into());
@@ -922,6 +924,15 @@ fn outils_mcp() -> Value {
                 "commentaire": {"type": "string", "description": "Note libre : emplacement, usage, propriétaire… (500 caractères au plus)"},
             }},
         },
+        {
+            "name": "presence",
+            "description": "Historique de présence d'un appareil sur les 7 derniers jours : périodes en ligne [début, fin], \
+                            pourcentage du temps en ligne et nombre de coupures. Déduit du journal : les périodes où le \
+                            programme était arrêté ne sont pas fiables.",
+            "inputSchema": {"type": "object", "required": ["mac"], "properties": {
+                "mac": {"type": "string", "description": "Adresse MAC, par exemple 8c:90:2d:00:00:01"},
+            }},
+        },
     ]})
 }
 
@@ -966,6 +977,10 @@ fn appeler_outil(nom: &str, args: &Value) -> Value {
             };
             return json!({"content": [{"type": "text", "text": texte}], "isError": code != 204});
         }
+        "presence" => match presence::json(args["mac"].as_str().unwrap_or("")) {
+            Some(v) => v,
+            None => return json!({"content": [{"type": "text", "text": "Aucun appareil connu avec cette adresse MAC"}], "isError": true}),
+        },
         _ => return json!({"content": [{"type": "text", "text": format!("outil inconnu : {nom}")}], "isError": true}),
     };
     json!({"content": [{"type": "text", "text": resultat.to_string()}]})
@@ -1008,6 +1023,10 @@ fn servir() {
             _ if !hote_ok => (403, "text/plain", String::new()),
             (tiny_http::Method::Get, "/") => (200, "text/html", PAGE.to_string()),
             (tiny_http::Method::Get, "/api") => (200, "application/json", api()),
+            (tiny_http::Method::Get, u) if u.starts_with("/presence?mac=") => match presence::json(&u["/presence?mac=".len()..]) {
+                Some(v) => (200, "application/json", v.to_string()),
+                None => (404, "text/plain", String::new()),
+            },
             // Le type JSON obligatoire empêche un site tiers de poster ici sans notre accord (CSRF).
             (tiny_http::Method::Post, chemin) if entete(&req, "Content-Type").starts_with("application/json") => {
                 let (chemin, mut corps) = (chemin.to_string(), String::new());
@@ -1207,7 +1226,7 @@ mod tests {
         assert_eq!(r["id"], 1);
         assert_eq!(mcp(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), None);
         let r = appel(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#);
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 4);
         assert_eq!(modifier(&json!({"mac": "aa:aa:aa:aa:aa:aa"})), 400); // ni nom ni commentaire
         assert_eq!(appel(r#"{"jsonrpc":"2.0","id":2,"method":"inconnue"}"#)["error"]["code"], -32601);
         let r = appel(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rien"}}"#);
