@@ -555,8 +555,17 @@ fn installer() -> Result<(), Box<dyn Error>> {
         let _ = std::fs::rename(&vieux, &exe);
         return Err(err.into());
     }
-    std::process::Command::new(&exe).args(std::env::args_os().skip(1)).spawn()?;
-    std::process::exit(0)
+    let mut suite = std::process::Command::new(&exe);
+    suite.args(std::env::args_os().skip(1));
+    // Mac : la nouvelle version prend la place de celle-ci dans le même Terminal. Lancée à côté,
+    // elle serait tuée par la fermeture de la session du Terminal quand celle-ci se termine.
+    #[cfg(unix)]
+    return Err(std::os::unix::process::CommandExt::exec(&mut suite).into());
+    #[cfg(not(unix))]
+    {
+        suite.spawn()?;
+        std::process::exit(0)
+    }
 }
 
 /// Installe la mise à jour en tâche de fond (menu de l'icône ou bouton de la page).
