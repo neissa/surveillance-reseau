@@ -36,6 +36,14 @@ a:focus-visible{outline:2px solid var(--acc);border-radius:4px}
 input,select{font:inherit;font-size:15px;color:var(--txt);background:var(--card);border:.5px solid var(--sep);border-radius:10px;padding:8px 10px;min-height:38px;box-sizing:border-box;max-width:100%}
 input{flex:1;min-width:12em}
 input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
+.pres{flex-wrap:wrap}
+.frise{flex:none;width:100%;padding-bottom:4px}
+.bande{position:relative;height:12px;border-radius:4px;background:var(--sep);overflow:hidden}
+.bande span{position:absolute;top:0;bottom:0}
+.enligne{background:var(--ok);min-width:1px}
+.grad{width:1px;background:var(--txt);opacity:.35}
+.jours{position:relative;height:1.4em;overflow:hidden;font-size:12px}
+.jours span{position:absolute;padding-left:3px}
 </style>
 <main><h1>Réseau</h1><div id="resume" role="status">Premier scan en cours…</div>
 <p><a href="#titre-journal">Voir le journal des évènements ↓</a></p>
@@ -90,6 +98,23 @@ function filtrerJournal(){
     :[el('div','row sec',journal.length?'Aucun évènement ne correspond aux filtres':'Aucun évènement pour le moment')]));
 }
 ['jtexte','jtype'].forEach(id=>$(id).oninput=filtrerJournal);
+// Frises de présence ouvertes (MAC → élément) : chargées à la demande, gardées d'un rafraîchissement à l'autre.
+const frises=new Map();
+async function presence(mac,f){
+  const rep=await fetch('/presence?mac='+mac);
+  if(!rep.ok)return f.replaceChildren('Historique de présence indisponible');
+  const p=await rep.json(),t0=new Date(p.debut),fin=new Date(p.fin),pos=t=>(new Date(t)-t0)/(fin-t0)*100+'%';
+  const texte='En ligne '+p.pourcent+' % du temps sur 7 jours, '+p.coupures+' coupure'+(p.coupures>1?'s':'');
+  const bande=el('div','bande'),jours=el('div','jours'),lu=el('div','',texte);
+  bande.setAttribute('role','img');bande.setAttribute('aria-label',texte);
+  jours.setAttribute('aria-hidden','true');lu.setAttribute('aria-hidden','true'); // déjà dit par le texte alternatif
+  p.intervalles.forEach(([a,b])=>{const s=el('span','enligne');s.style.left=pos(a);s.style.right='calc(100% - '+pos(b)+')';bande.append(s)});
+  const j=new Date(t0);j.setHours(24,0,0,0); // une graduation à chaque minuit, avec le nom du jour qui commence
+  for(;j<fin;j.setDate(j.getDate()+1)){
+    const g=el('span','grad'),n=el('span','',j.toLocaleDateString('fr',{weekday:'short'}));
+    g.style.left=n.style.left=pos(j);bande.append(g);jours.append(n)}
+  f.replaceChildren(bande,jours,lu);
+}
 async function charger(){
   const d=await (await fetch('/api')).json();
   const l=d.appareils.sort((a,b)=>b.en_ligne-a.en_ligne||ipNum(a.ip)-ipNum(b.ip));
@@ -125,8 +150,14 @@ async function charger(){
     c.onclick=async()=>{await fetch('/nom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac,confiance:!a.confiance})});charger()};
     const coupe=a.ip.lastIndexOf('.')+1,ip=el('span','ip',a.ip.slice(0,coupe)); // IP entière, fin mise en avant
     ip.append(el('b','',a.ip.slice(coupe)));
-    r.append(dot,ip,m,b);return {a,r,t:(a.ip+' '+m.textContent).toLowerCase()}});
+    const xp=el('button','','Présence');b.append(xp);
+    const montrer=f=>{xp.setAttribute('aria-expanded',!!f);r.classList.toggle('pres',!!f);if(f)r.append(f)};
+    xp.onclick=()=>{let f=frises.get(a.mac);
+      if(f){frises.delete(a.mac);f.remove();montrer()}
+      else{f=el('div','frise sec','Chargement…');frises.set(a.mac,f);montrer(f);presence(a.mac,f)}};
+    r.append(dot,ip,m,b);montrer(frises.get(a.mac));return {a,r,t:(a.ip+' '+m.textContent).toLowerCase()}});
   filtrer();
+  frises.forEach((f,mac)=>presence(mac,f)); // seules les frises ouvertes sont remises à jour
   journal=d.journal;
   options('jtype','Tous les évènements',journal.map(genre));
   filtrerJournal();
