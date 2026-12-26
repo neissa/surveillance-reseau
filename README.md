@@ -11,7 +11,7 @@ Un seul exécutable, écrit en Rust, pour Windows 64 bits et macOS (Apple Silico
 - **Exposition** : ports ouverts de chaque appareil, vérifiés toutes les heures, avec les risques repérés (Telnet, ADB, flux caméra sans mot de passe…).
 - **Shelly** : modèle, version du firmware, firmware en retard par rapport aux autres appareils du même modèle, et mise à jour disponible si le mot de passe est renseigné.
 - **Ouvert sur Internet** : redirections de ports de la box, lues en UPnP (lecture seule).
-- **Appareils de confiance** : marquez ceux que vous connaissez, les autres ressortent comme « non reconnus ».
+- **Appareils de confiance** : marquez ceux que vous connaissez, un par un ou tous ceux affichés d'un coup ; les autres ressortent comme « non reconnus ».
 - **Historique de présence** : frise des 7 derniers jours pour chaque appareil.
 - **Journal** : connexions, déconnexions, ports ouverts ou fermés, changements de firmware, conservés un an par défaut.
 - **Alertes** : notification du système quand un appareil inconnu arrive ou qu'un risque apparaît.

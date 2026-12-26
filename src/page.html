@@ -55,6 +55,7 @@ input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
 <select id="fport" aria-label="Filtrer par port ouvert"></select>
 <select id="ffab" aria-label="Filtrer par fabricant"></select>
 <select id="fetat" aria-label="Filtrer par état"><option value="">Tous les états<option value="on">En ligne<option value="off">Hors ligne<option value="risque">À risque<option value="inconnu">Non reconnus</select>
+<button id="toutconnu" hidden></button>
 </div>
 <div class="card" id="appareils"></div>
 <h2 id="titre-journal">Journal <span id="jcompte"></span></h2>
@@ -99,6 +100,12 @@ function filtrer(){
   const vis=lignes.filter(({a,t})=>(!p||a.ports.includes(p))&&(!f||a.fabricant===f)
     &&(!e||(e==='risque'?a.risques.length>0:e==='inconnu'?!a.confiance:a.en_ligne===(e==='on')))&&mots.every(w=>t.includes(w)));
   $('compte').textContent=vis.length<lignes.length?'· '+vis.length+' sur '+lignes.length:'';
+  // Marque connus d'un coup les appareils affichés : avec un filtre, seulement ceux qui lui correspondent.
+  const inconnus=vis.filter(x=>!x.a.confiance),tc=$('toutconnu');tc.hidden=!inconnus.length;
+  tc.textContent=vis.length<lignes.length?'Marquer connus les '+inconnus.length+' affichés':'Tout marquer connu ('+inconnus.length+')';
+  tc.onclick=async()=>{if(!confirm('Marquer '+inconnus.length+' appareil(s) comme connus ?'))return;tc.disabled=true;
+    for(const {a} of inconnus)await fetch('/nom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac,confiance:true})});
+    tc.disabled=false;charger()};
   $('appareils').replaceChildren(...(vis.length?vis.map(x=>x.r):[el('div','row sec','Aucun appareil ne correspond aux filtres')]));
 }
 ['ftexte','fport','ffab','fetat'].forEach(id=>$(id).oninput=filtrer);
