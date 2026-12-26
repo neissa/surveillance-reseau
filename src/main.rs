@@ -240,9 +240,9 @@ fn ligne_passerelle(moi: &str) -> std::io::Result<String> {
 fn ligne_passerelle(_moi: &str) -> std::io::Result<String> {
     let route = sortie("route", &["-n", "get", "default"])?;
     let ip = route.lines().find_map(|l| l.trim().strip_prefix("gateway: ")).unwrap_or_default();
-    // macOS oublie l'adresse MAC d'une passerelle peu sollicitée : un paquet UDP vide la lui fait redemander
-    let _ = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.send_to(&[], format!("{ip}:9")));
-    std::thread::sleep(Duration::from_millis(500));
+    // macOS oublie l'adresse MAC d'une passerelle peu sollicitée : un ping la lui fait redemander
+    // (constaté sur un vrai Mac ; un paquet UDP envoyé par ce programme n'y suffisait pas).
+    let _ = sortie("ping", &["-c", "1", "-t", "1", ip]);
     let arp = sortie("arp", &["-n", ip])?;
     let ligne = arp_unix(&arp);
     if lire_voisins(&ligne, "").is_empty() {
@@ -445,8 +445,10 @@ fn scanner() -> Result<Vus, Box<dyn Error>> {
     let prefixe = format!("{}.", moi.rsplit_once('.').ok_or("adresse IPv4 attendue")?.0);
     // Un paquet UDP vide force Windows à faire une requête ARP : pas besoin de droits admin ni de ping.
     let s = UdpSocket::bind("0.0.0.0:0")?;
-    for i in 1..255 {
-        let _ = s.send_to(&[], format!("{prefixe}{i}:9"));
+    let echecs: Vec<_> = (1..255).filter_map(|i| s.send_to(&[], format!("{prefixe}{i}:9")).err()).collect();
+    if echecs.len() == 254 {
+        // rien n'est parti : inutile de lire une table ARP que ce scan n'a pas pu remplir
+        return Err(format!("aucun envoi possible sur le réseau local ({})", echecs[0]).into());
     }
     std::thread::sleep(Duration::from_secs(8)); // laisse le cache ARP passer de « Stale » à « Reachable » ou « Unreachable »
     Ok(lire_voisins(&table_arp(&moi)?, &prefixe))
