@@ -17,6 +17,7 @@ use std::time::Duration;
 
 mod alertes;
 mod presence;
+mod shelly_auth;
 mod trace;
 
 /// Dossier des données (reseau.db, config.json, oui.csv) : premier argument, sinon dossier courant.
@@ -42,11 +43,13 @@ struct Config {
     journal_jours: i64,
     /// Notifications du système (nouvel appareil, nouveau risque).
     alertes: bool,
+    /// Mot de passe des Shelly, vide = aucun ; ne jamais l'afficher ni le journaliser.
+    shelly_mot_de_passe: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { journal_jours: 365, alertes: true }
+        Config { journal_jours: 365, alertes: true, shelly_mot_de_passe: String::new() }
     }
 }
 
@@ -54,7 +57,10 @@ impl Default for Config {
 static CONFIG: LazyLock<Config> = LazyLock::new(|| {
     let f = chemin("config.json");
     if !f.exists() {
-        let _ = std::fs::write(&f, "{\n  \"journal_jours\": 365,\n  \"alertes\": true\n}\n");
+        let _ = std::fs::write(
+            &f,
+            "{\n  \"journal_jours\": 365,\n  \"alertes\": true,\n  \"shelly_mot_de_passe\": \"\"\n}\n",
+        );
     }
     let lu = std::fs::read_to_string(&f).ok().and_then(|s| serde_json::from_str::<Config>(&s).ok());
     let mut c = lu.unwrap_or_else(|| {
@@ -589,17 +595,14 @@ fn audit_shelly(ip: &str, r: &mut Audit) {
     };
     r.modele = format!("Shelly {}", texte(&["app", "model", "type"]));
     r.fw = texte(&["ver", "fw"]);
-    if !s[if gen2 { "auth_en" } else { "auth" }].as_bool().unwrap_or(false) {
+    let protege = s[if gen2 { "auth_en" } else { "auth" }].as_bool().unwrap_or(false);
+    if !protege {
         r.risques.push("Shelly sans mot de passe : pilotable par n'importe quel appareil du réseau".into());
     }
-    let nouveau = if gen2 {
-        http_json(&format!("http://{ip}/rpc/Shelly.CheckForUpdate"))["stable"]["version"].as_str().map(String::from)
-    } else {
-        let ota = http_json(&format!("http://{ip}/ota"));
-        ota["new_version"].as_str().filter(|_| ota["has_update"] == true).map(String::from)
-    };
-    if let Some(v) = nouveau {
-        r.risques.push(format!("Firmware pas à jour : {v} disponible"));
+    match shelly_auth::mise_a_jour(&AGENT, ip, gen2, protege, &CONFIG.shelly_mot_de_passe) {
+        Ok(Some(v)) => r.risques.push(format!("Mise à jour firmware disponible : {v}")),
+        Ok(None) => {}
+        Err(shelly_auth::Refuse) => r.risques.push("Mot de passe Shelly refusé (voir config.json)".into()),
     }
 }
 
