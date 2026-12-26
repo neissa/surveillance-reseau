@@ -37,6 +37,7 @@ input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
 </style>
 <main><h1>Réseau</h1><div id="resume" role="status">Premier scan en cours…</div>
 <p><a href="#titre-journal">Voir le journal des évènements ↓</a></p>
+<h2>Ouvert sur Internet</h2><div class="card" id="internet"></div>
 <h2>Appareils <span id="compte"></span></h2>
 <div class="filtres">
 <input type="search" id="ftexte" placeholder="Rechercher : nom, IP, MAC, modèle, firmware…" aria-label="Rechercher un appareil">
@@ -121,6 +122,10 @@ async function charger(){
     const coupe=a.ip.lastIndexOf('.')+1,ip=el('span','ip',a.ip.slice(0,coupe)); // IP entière, fin mise en avant
     ip.append(el('b','',a.ip.slice(coupe)));
     r.append(dot,ip,m,b);return {a,r,t:(a.ip+' '+m.textContent).toLowerCase()}});
+  $('internet').replaceChildren(...(d.internet.redirections.length?d.internet.redirections.map(x=>{
+    const r=el('div','row'),p=el('span','ip','/'+x.protocole);p.prepend(el('b','',x.port_externe));
+    r.append(p,el('span','mid libre','→ '+(x.nom||'Appareil inconnu')+' ('+x.ip+':'+x.port_interne+')'+(x.description?' · '+x.description:'')+(x.active?'':' · désactivée')));return r})
+    :[el('div','row sec',d.internet.disponible?'Aucune redirection':'La box ne répond pas en UPnP')]));
   filtrer();
   journal=d.journal;
   options('jtype','Tous les évènements',journal.map(genre));
