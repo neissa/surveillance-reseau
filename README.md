@@ -7,6 +7,7 @@ Un seul exécutable, écrit en Rust, pour Windows 64 bits et macOS (Apple Silico
 ## Ce qu'il fait
 
 - **Appareils** : scan du réseau toutes les minutes, sans droits administrateur. Chaque appareil est suivi par son adresse MAC, avec son fabricant, son nom et un commentaire libre.
+- **Plusieurs réseaux** : sur un portable, chaque réseau (maison, travail…) a ses propres appareils et son propre journal ; il est reconnu à l'adresse MAC de sa passerelle et porte son nom. Un réseau jamais vu n'est scanné qu'après votre accord dans la page.
 - **Écoute passive** : les annonces que les appareils envoient d'eux-mêmes (mDNS, SSDP, DHCP, CoIoT Shelly) déclenchent un scan immédiat et complètent leur fiche.
 - **Exposition** : ports ouverts de chaque appareil, vérifiés toutes les heures ou à la demande (bouton « Revérifier les risques » pour tous, « Revérifier » sur chaque appareil), avec les risques repérés (Telnet, ADB, flux caméra sans mot de passe…).
 - **Shelly** : modèle, version du firmware, firmware en retard par rapport aux autres appareils du même modèle, et mise à jour disponible si le mot de passe est renseigné.
@@ -35,7 +36,7 @@ Le premier argument de la ligne de commande choisit le dossier des données ; sa
 
 | Fichier | Contenu |
 |---|---|
-| `reseau.db` | Appareils et journal (SQLite) |
+| `reseau-<MAC de la passerelle>.db` | Appareils et journal d'un réseau (SQLite), un fichier par réseau |
 | `config.json` | Réglages, créé au premier lancement |
 | `cle_api.txt` | Clé d'API pour les assistants, créée au premier lancement |
 | `surveillance.log` | Messages d'erreur, quand le programme tourne sans console |
@@ -77,6 +78,8 @@ Chaque push lance les tests et la compilation sur Windows et macOS. Pousser un t
 ## Limites connues
 
 - Le scan suppose un réseau en /24 sur l'interface par défaut.
+- Seul le réseau où l'ordinateur se trouve est consultable ; les données des autres attendent dans leur fichier.
+- Après un changement de réseau, l'écoute passive ne reprend qu'au prochain lancement du programme.
 - Sous macOS : pas d'icône ni de notification, la mise à jour se lance depuis la page ; cette version est compilée et testée automatiquement, mais peu essayée en conditions réelles.
 - Le firmware des caméras n'est pas lisible sans leurs identifiants.
 - Un appareil qui change d'adresse MAC (adresse privée des téléphones) apparaît comme nouveau.

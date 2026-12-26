@@ -145,26 +145,95 @@ struct Etat {
     a_reverifier: BTreeSet<String>,          // idem pour quelques appareils seulement (leurs MAC)
     reveil: Option<Sender<()>>,              // pour lancer un scan sans attendre le prochain tour
     internet: Option<Vec<internet::Redirection>>, // redirections ouvertes sur la box, None si elle ne répond pas en UPnP
+    reseau: String,                    // MAC de la passerelle du réseau chargé, vide si aucun
+    attente: Option<(String, String)>, // (MAC, IP) de la passerelle d'un réseau jamais vu, pas encore accepté
+    accepte: String,                   // MAC de la passerelle du réseau que l'utilisateur vient d'accepter
 }
 
-static ETAT: LazyLock<Mutex<Etat>> = LazyLock::new(|| {
-    let appareils = lire_parc(&DB.lock().unwrap()).expect("table appareils illisible");
-    Mutex::new(Etat { appareils, ..Default::default() })
-});
+static ETAT: LazyLock<Mutex<Etat>> = LazyLock::new(Default::default);
 
-/// Base SQLite reseau.db : tables `appareils` (état courant) et `journal` (évènements).
+/// Base SQLite du réseau en cours : tables `appareils` (état courant) et `journal` (évènements).
+/// Vide et en mémoire tant qu'aucun réseau n'est chargé (voir `choisir_reseau`), et toujours pendant les tests.
 /// Ordre des verrous : ETAT puis DB, jamais l'inverse.
 static DB: LazyLock<Mutex<Connection>> = LazyLock::new(|| {
-    if cfg!(test) {
-        // les tests ne doivent jamais toucher au reseau.db réel : base en mémoire
-        let c = Connection::open_in_memory().unwrap();
-        creer_tables(&c).unwrap();
-        return Mutex::new(c);
-    }
-    let c = Connection::open(chemin("reseau.db")).expect("impossible d'ouvrir reseau.db");
-    creer_tables(&c).and_then(|_| importer_json(&c)).expect("base reseau.db inutilisable");
+    let c = Connection::open_in_memory().unwrap();
+    creer_tables(&c).unwrap();
     Mutex::new(c)
 });
+
+/// Base d'un réseau, reconnu à l'adresse MAC de sa passerelle : un fichier par réseau, rien n'est mélangé.
+fn fichier_reseau(passerelle: &str) -> std::path::PathBuf {
+    chemin(&format!("reseau-{}.db", passerelle.replace(':', "")))
+}
+
+fn connait(c: &Connection, mac: &str) -> bool {
+    c.query_row("SELECT count(*) FROM appareils WHERE mac = ?1", [mac], |r| r.get::<_, i64>(0)).is_ok_and(|n| n > 0)
+}
+
+/// Remplace la base et l'état en mémoire par ceux d'un autre réseau (`reseau` vide : aucun).
+fn charger(e: &mut Etat, c: Connection, reseau: &str) -> rusqlite::Result<()> {
+    creer_tables(&c)?;
+    e.appareils = lire_parc(&c)?;
+    *DB.lock().unwrap() = c;
+    // tout ce qui décrivait l'ancien réseau s'en va avec lui
+    (e.doutes.clear(), e.hotes_annonces.clear(), e.a_reverifier.clear(), e.scan.clear(), e.erreur.clear());
+    (e.reverifier, e.internet, e.attente) = (false, None, None);
+    e.reseau = reseau.to_string();
+    Ok(())
+}
+
+/// Charge la base du réseau de cette passerelle s'il a changé. Faux : réseau jamais vu, que
+/// l'utilisateur n'a pas encore accepté dans la page ; rien n'y est scanné en attendant.
+fn choisir_reseau(mac: &str, ip: &str) -> Result<bool, Box<dyn Error>> {
+    let mut verrou = ETAT.lock().unwrap();
+    let e = &mut *verrou;
+    if e.reseau == mac {
+        return Ok(true);
+    }
+    let (f, ancienne) = (fichier_reseau(mac), chemin("reseau.db"));
+    // reseau.db, base unique des versions d'avant : elle revient au réseau dont elle contient la passerelle
+    if !f.exists() && ancienne.exists() && Connection::open(&ancienne).is_ok_and(|c| connait(&c, mac)) {
+        std::fs::rename(&ancienne, &f)?;
+    }
+    if !f.exists() && e.accepte != mac {
+        if e.attente.as_ref().map(|a| a.0.as_str()) != Some(mac) {
+            charger(e, Connection::open_in_memory()?, "")?;
+            e.attente = Some((mac.to_string(), ip.to_string()));
+            drop(verrou);
+            if CONFIG.alertes {
+                notifier("Réseau inconnu", "Ouvrez Surveillance réseau pour décider de le surveiller.");
+            }
+        }
+        return Ok(false);
+    }
+    charger(e, Connection::open(&f)?, mac)?;
+    Ok(true)
+}
+
+/// Passerelle du réseau local : (MAC, IP).
+fn passerelle() -> Result<(String, String), Box<dyn Error>> {
+    let vus = lire_voisins(&ligne_passerelle(&ip_locale()?.to_string())?, "");
+    let (mac, ips) = vus.into_iter().next().ok_or("passerelle introuvable : pas de réseau ?")?;
+    Ok((mac, ips.into_iter().next().unwrap_or_default()))
+}
+
+/// Ligne « IP MAC » de la passerelle, lue dans la table de routage et le cache ARP du système.
+#[cfg(windows)]
+fn ligne_passerelle(moi: &str) -> std::io::Result<String> {
+    let commande = format!(
+        "$i=(Get-NetIPAddress -IPAddress '{moi}').InterfaceIndex; \
+         $p=(Get-NetRoute -DestinationPrefix 0.0.0.0/0 -InterfaceIndex $i | Sort-Object RouteMetric | Select-Object -First 1).NextHop; \
+         $p + ' ' + (Get-NetNeighbor -IPAddress $p -InterfaceIndex $i).LinkLayerAddress"
+    );
+    sortie("powershell", &["-NoProfile", "-Command", &commande])
+}
+
+#[cfg(not(windows))]
+fn ligne_passerelle(_moi: &str) -> std::io::Result<String> {
+    let route = sortie("route", &["-n", "get", "default"])?;
+    let ip = route.lines().find_map(|l| l.trim().strip_prefix("gateway: ")).unwrap_or_default();
+    Ok(arp_unix(&sortie("arp", &["-n", ip])?))
+}
 
 fn creer_tables(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
@@ -253,22 +322,6 @@ fn lire_journal(c: &Connection, limite: usize) -> rusqlite::Result<Vec<Value>> {
     })?;
     let journal = lignes.collect();
     journal
-}
-
-/// Reprend une seule fois les anciens fichiers appareils.json et journal.jsonl, puis les met de côté en .bak.
-fn importer_json(c: &Connection) -> rusqlite::Result<()> {
-    let (fa, fj) = (chemin("appareils.json"), chemin("journal.jsonl"));
-    let deja = c.query_row("SELECT count(*) FROM appareils", [], |r| r.get::<_, i64>(0))? > 0;
-    let Some(texte) = std::fs::read_to_string(&fa).ok().filter(|_| !deja) else { return Ok(()) };
-    enregistrer(c, &serde_json::from_str(&texte).unwrap_or_default(), "", &[])?;
-    let journal = std::fs::read_to_string(&fj).unwrap_or_default();
-    for e in journal.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
-        let champ = |k: &str| e[k].as_str().unwrap_or("").to_string();
-        c.execute(AJOUT_JOURNAL, params![champ("t"), champ("quoi"), champ("mac"), champ("ip"), champ("nom")])?;
-    }
-    let _ = std::fs::rename(&fa, fa.with_extension("json.bak"));
-    let _ = std::fs::rename(&fj, fj.with_extension("jsonl.bak"));
-    Ok(())
 }
 
 /// Fabricants : fichier facultatif oui.csv de l'IEEE (https://standards-oui.ieee.org/oui/oui.csv)
@@ -823,7 +876,16 @@ fn sauver(parc: &Parc) -> rusqlite::Result<()> {
 }
 
 fn un_tour() -> Result<(), Box<dyn Error>> {
+    let (reseau, ip_passerelle) = passerelle()?;
+    if !choisir_reseau(&reseau, &ip_passerelle)? {
+        return Ok(());
+    }
     let vus = scanner()?;
+    // shortcut: revérifié après le scan seulement (sortie de veille sur un autre site) ; un changement
+    // pendant l'audit donnerait au pire des ports « en doute », jamais des appareils mélangés.
+    if passerelle()?.0 != reseau {
+        return Err("le réseau a changé pendant le scan".into());
+    }
     let maintenant = chrono::Local::now();
     let t = maintenant.format(FORMAT_DATE).to_string();
     let limite = (maintenant - chrono::Duration::seconds(AUDIT_S)).format(FORMAT_DATE).to_string();
@@ -944,7 +1006,10 @@ fn api() -> String {
     let (appareils, journal) = (appareils_json(), journal_json(200));
     let e = ETAT.lock().unwrap();
     // la clé n'est donnée qu'à la page, servie sur cet ordinateur seulement ; elle n'apparaît dans aucun outil MCP
-    json!({"scan": e.scan, "erreur": e.erreur, "annonces": e.annonces, "version": VERSION, "maj": e.maj, "cle_api": *CLE_API, "reverification": e.reverifier, "reverifications": e.a_reverifier,
+    let nouveau = e.attente.as_ref().map(|(mac, ip)| json!({"ip": ip, "fabricant": fabricant(mac)}));
+    // le réseau porte le nom de sa passerelle : la renommer (« Maison », « Travail ») le nomme
+    let reseau = e.appareils.get(&e.reseau).map(|a| nom_affiche(&e.reseau, a));
+    json!({"reseau": reseau, "nouveau_reseau": nouveau, "scan": e.scan,"erreur": e.erreur, "annonces": e.annonces, "version": VERSION, "maj": e.maj, "cle_api": *CLE_API, "reverification": e.reverifier, "reverifications": e.a_reverifier,
            "appareils": appareils, "journal": journal, "internet": internet::json(&e)})
     .to_string()
 }
@@ -1129,6 +1194,22 @@ mod tests_confiance {
     }
 
     #[test]
+    fn une_base_par_reseau() {
+        let (maison, travail) = ("8c:90:2d:00:00:01", "00:04:4b:00:00:02");
+        assert!(fichier_reseau(maison).ends_with("reseau-8c902d000001.db"));
+        assert_ne!(fichier_reseau(maison), fichier_reseau(travail));
+        // l'ancienne base unique n'est reprise que par le réseau dont elle contient la passerelle
+        let c = Connection::open_in_memory().unwrap();
+        creer_tables(&c).unwrap();
+        enregistrer(&c, &Parc::from([(maison.to_string(), Appareil::default())]), "", &[]).unwrap();
+        assert!(connait(&c, maison) && !connait(&c, travail));
+        // ligne « IP MAC » de la passerelle telle que Windows l'écrit
+        let vus = lire_voisins("10.0.0.1 8C-90-2D-00-00-01\n", "");
+        assert_eq!(vus.keys().next().map(String::as_str), Some(maison));
+        assert!(lire_voisins("10.0.0.1 \n", "").is_empty(), "passerelle absente du cache ARP");
+    }
+
+    #[test]
     fn confiance_par_mcp() {
         let mac = "aa:bb:cc:00:00:02";
         let a = Appareil { ip: "10.0.0.6".into(), nom: "Imprimante".into(), ..Default::default() };
@@ -1195,6 +1276,17 @@ fn servir() {
                             Some(mac) if e.appareils.contains_key(mac) => drop(e.a_reverifier.insert(mac.to_string())),
                             Some(_) => {} // MAC inconnue : rien à faire
                             None => e.reverifier = true,
+                        }
+                        if let Some(reveil) = &e.reveil {
+                            let _ = reveil.send(());
+                        }
+                        (202, "text/plain", String::new())
+                    }
+                    "/reseau" => {
+                        // l'utilisateur accepte de surveiller le réseau en attente : sa base sera créée au prochain tour
+                        let mut e = ETAT.lock().unwrap();
+                        if let Some(mac) = e.attente.as_ref().map(|a| a.0.clone()) {
+                            e.accepte = mac;
                         }
                         if let Some(reveil) = &e.reveil {
                             let _ = reveil.send(());

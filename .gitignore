@@ -2,7 +2,7 @@
 /target
 
 # données du réseau surveillé : restent sur la machine
-reseau.db*
+reseau*.db*
 *.bak
 config.json
 cle_api.txt

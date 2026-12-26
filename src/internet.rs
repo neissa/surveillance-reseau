@@ -162,12 +162,24 @@ pub fn json(e: &Etat) -> Value {
 /// Lit la box au lancement puis toutes les heures, dans un fil à part ; journalise les changements.
 pub fn surveiller() {
     std::thread::spawn(|| {
-        let mut avant: Option<Vec<Redirection>> = None; // dernière lecture réussie
+        let mut avant: Option<(String, Vec<Redirection>)> = None; // dernière lecture réussie, et son réseau
+        let mut lecture: Option<(String, std::time::Instant)> = None; // dernière lecture tentée
         loop {
+            let reseau = ETAT.lock().unwrap().reseau.clone();
+            let a_jour = lecture.as_ref().is_some_and(|(r, t)| *r == reseau && t.elapsed().as_secs() < LECTURE_S);
+            if reseau.is_empty() || a_jour {
+                // aucun réseau accepté, ou box déjà lue : on revient voir si le réseau a changé
+                std::thread::sleep(Duration::from_secs(30));
+                continue;
+            }
             let lu = lire();
+            lecture = Some((reseau.clone(), std::time::Instant::now()));
             {
                 let mut e = ETAT.lock().unwrap();
-                if let (Some(a), Some(b)) = (&avant, &lu) {
+                if e.reseau != reseau {
+                    continue; // changé pendant la lecture : résultat d'un autre réseau, à jeter
+                }
+                if let (Some((_, a)), Some(b)) = (avant.as_ref().filter(|(r, _)| *r == reseau), &lu) {
                     let t = chrono::Local::now().format(FORMAT_DATE).to_string();
                     let base = DB.lock().unwrap();
                     for (quoi, ip) in comparer(a, b) {
@@ -180,10 +192,9 @@ pub fn surveiller() {
                 }
                 e.internet = lu.clone();
             }
-            if lu.is_some() {
-                avant = lu;
+            if let Some(l) = lu {
+                avant = Some((reseau, l));
             }
-            std::thread::sleep(Duration::from_secs(LECTURE_S));
         }
     });
 }

@@ -141,8 +141,12 @@ async function presence(mac,f){
 async function charger(){
   const d=await (await fetch('/api')).json();cle=d.cle_api;
   const l=d.appareils.sort((a,b)=>b.en_ligne-a.en_ligne||ipNum(a.ip)-ipNum(b.ip));
-  $('resume').textContent=d.erreur?'Scan en échec : '+d.erreur:
-    d.scan?l.filter(a=>a.en_ligne).length+' en ligne · '+l.length+' connus · '+l.filter(a=>(a.risques||[]).length).length+' à risque · '+l.filter(a=>!a.confiance).length+' non reconnus · dernier scan '+d.scan.slice(11)+' · annonces reçues : '+(Object.entries(d.annonces).map(([k,n])=>k+' '+n).join(', ')||'aucune')+' · version '+d.version:'Premier scan en cours…';
+  const nr=d.nouveau_reseau;
+  $('resume').textContent=nr?'Réseau inconnu (passerelle '+nr.ip+(nr.fabricant?', '+nr.fabricant:'')+') : rien n\'y est scanné sans votre accord.':
+    d.erreur?'Scan en échec : '+d.erreur:
+    d.scan?(d.reseau?'Réseau « '+d.reseau+' » · ':'')+l.filter(a=>a.en_ligne).length+' en ligne · '+l.length+' connus · '+l.filter(a=>(a.risques||[]).length).length+' à risque · '+l.filter(a=>!a.confiance).length+' non reconnus · dernier scan '+d.scan.slice(11)+' · annonces reçues : '+(Object.entries(d.annonces).map(([k,n])=>k+' '+n).join(', ')||'aucune')+' · version '+d.version:'Premier scan en cours…';
+  if(nr){const b=el('button','','Surveiller ce réseau');$('resume').append(' ',b);
+    b.onclick=async()=>{b.disabled=true;b.textContent='Premier scan en cours…';await fetch('/reseau',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}}
   if(d.maj){const b=el('button','','Installer la version '+d.maj);$('resume').append(' ',b);
     b.onclick=()=>{b.disabled=true;fetch('/maj',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}}
   const rv=el('button','',d.reverification?'Vérification en cours…':'Revérifier les risques');rv.disabled=d.reverification;$('resume').append(' ',rv);
