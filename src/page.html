@@ -47,6 +47,7 @@ input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
 </style>
 <main><h1>Réseau</h1><div id="resume" role="status">Premier scan en cours…</div>
 <p><a href="#titre-journal">Voir le journal des évènements ↓</a></p>
+<h2>Ouvert sur Internet</h2><div class="card" id="internet"></div>
 <h2>Appareils <span id="compte"></span></h2>
 <div class="filtres">
 <input type="search" id="ftexte" placeholder="Rechercher : nom, IP, MAC, modèle, firmware…" aria-label="Rechercher un appareil">
@@ -156,6 +157,10 @@ async function charger(){
       if(f){frises.delete(a.mac);f.remove();montrer()}
       else{f=el('div','frise sec','Chargement…');frises.set(a.mac,f);montrer(f);presence(a.mac,f)}};
     r.append(dot,ip,m,b);montrer(frises.get(a.mac));return {a,r,t:(a.ip+' '+m.textContent).toLowerCase()}});
+  $('internet').replaceChildren(...(d.internet.redirections.length?d.internet.redirections.map(x=>{
+    const r=el('div','row'),p=el('span','ip','/'+x.protocole);p.prepend(el('b','',x.port_externe));
+    r.append(p,el('span','mid libre','→ '+(x.nom||'Appareil inconnu')+' ('+x.ip+':'+x.port_interne+')'+(x.description?' · '+x.description:'')+(x.active?'':' · désactivée')));return r})
+    :[el('div','row sec',d.internet.disponible?'Aucune redirection':'La box ne répond pas en UPnP')]));
   filtrer();
   frises.forEach((f,mac)=>presence(mac,f)); // seules les frises ouvertes sont remises à jour
   journal=d.journal;
