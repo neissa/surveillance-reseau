@@ -21,16 +21,24 @@ mod presence;
 mod shelly_auth;
 mod trace;
 
-/// Dossier des données (reseau.db, config.json, oui.csv) : premier argument, sinon dossier courant.
-static DOSSIER: LazyLock<std::path::PathBuf> =
-    LazyLock::new(|| std::env::args().nth(1).unwrap_or_else(|| ".".into()).into());
+/// Dossier des données (bases, config.json, oui.csv) : premier argument, sinon dossier courant.
+static DOSSIER: LazyLock<std::path::PathBuf> = LazyLock::new(|| match std::env::args().nth(1) {
+    Some(d) => d.into(),
+    // Mac : un double-clic lance le programme depuis le dossier personnel ; les données ont leur dossier à elles.
+    None if cfg!(target_os = "macos") && !cfg!(test) => {
+        let d = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join("surveillance-reseau");
+        let _ = std::fs::create_dir_all(&d);
+        d
+    }
+    None => ".".into(),
+});
 const PAGE: &str = include_str!("page.html");
 const PORT: u16 = 8737;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DEPOT: &str = "neissa/surveillance-reseau"; // dépôt GitHub dont les publications servent de mises à jour
 /// Nom de l'exécutable publié pour cette plateforme (voir .github/workflows/ci.yml).
 const PAQUET: &str =
-    if cfg!(windows) { "surveillance-reseau-windows-x64.exe" } else { "surveillance-reseau-macos-arm64" };
+    if cfg!(windows) { "surveillance-reseau-windows-x64.exe" } else { "surveillance-reseau-macos" };
 const INTERVALLE: u64 = 60; // secondes entre deux scans
 const PAUSE_MIN: u64 = 15; // secondes minimum entre deux scans, même si des appareils s'annoncent
 const ABSENCES_MAX: u32 = 3; // scans manqués avant « Déconnecté » (les téléphones en veille ratent des scans)

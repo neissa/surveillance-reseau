@@ -2,7 +2,7 @@
 
 Un petit programme qui surveille le réseau local de la maison : il liste les appareils connectés, regarde ce que chacun expose, et tient un journal de ce qui change. Tout reste sur votre ordinateur ; la page n'est accessible que depuis lui.
 
-Un seul exécutable, écrit en Rust, pour Windows 64 bits et macOS (Apple Silicon).
+Un seul exécutable, écrit en Rust, pour Windows 64 bits et macOS (Intel et Apple Silicon).
 
 ## Ce qu'il fait
 
@@ -21,12 +21,19 @@ Un seul exécutable, écrit en Rust, pour Windows 64 bits et macOS (Apple Silico
 
 ## Installation
 
-1. Téléchargez l'exécutable de votre système dans les [publications](https://github.com/neissa/surveillance-reseau/releases/latest).
+Sous Windows :
+
+1. Téléchargez `surveillance-reseau-windows-x64.exe` dans les [publications](https://github.com/neissa/surveillance-reseau/releases/latest).
 2. Placez-le dans un dossier à lui : il y range ses données.
 3. (Facultatif) Ajoutez-y la liste des fabricants de l'IEEE, [oui.csv](https://standards-oui.ieee.org/oui/oui.csv), pour afficher les marques.
 4. Lancez-le, puis ouvrez <http://127.0.0.1:8737>.
 
-Sous macOS, rendez-le exécutable d'abord : `chmod +x surveillance-reseau-macos-arm64`.
+Sous macOS :
+
+1. Téléchargez `surveillance-reseau-macos.dmg` dans les [publications](https://github.com/neissa/surveillance-reseau/releases/latest) et ouvrez-le.
+2. Glissez `surveillance-reseau` dans Applications, puis double-cliquez dessus : une fenêtre de Terminal s'ouvre, à laisser ouverte.
+3. Au premier lancement, macOS refuse un programme non signé : cliquez « Terminé », puis Réglages Système → Confidentialité et sécurité → « Ouvrir quand même ».
+4. Ouvrez <http://127.0.0.1:8737>. Les données sont rangées dans le dossier `surveillance-reseau` de votre dossier personnel.
 
 Sous Windows, une icône bleue apparaît dans la zone de notification. Son menu propose d'ouvrir l'application, de rechercher une mise à jour, de l'installer et de quitter. Pour recevoir les annonces des appareils, le pare-feu doit autoriser le programme en entrée sur les ports UDP 67, 1900, 5353 et 5683.
 

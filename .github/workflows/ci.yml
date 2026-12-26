@@ -1,5 +1,5 @@
-# À chaque push : tests et compilation pour Windows 64 bits et macOS (Apple Silicon).
-# Sur un tag « v1.2.3 » : les deux exécutables sont publiés ; le programme s'y met à jour tout seul.
+# À chaque push : tests et compilation pour Windows 64 bits et macOS (Intel et Apple Silicon).
+# Sur un tag « v1.2.3 » : les exécutables et le DMG sont publiés ; le programme s'y met à jour tout seul.
 name: CI
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
             paquet: surveillance-reseau-windows-x64.exe
           - os: macos-latest
             produit: target/release/surveillance-reseau
-            paquet: surveillance-reseau-macos-arm64
+            paquet: surveillance-reseau-macos
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -32,10 +32,20 @@ jobs:
       - run: cargo build --release
       - run: cp ${{ matrix.produit }} ${{ matrix.paquet }}
         shell: bash
+      # Mac : un seul exécutable pour Intel et Apple Silicon, et un DMG qui le garde exécutable après téléchargement.
+      - name: Exécutable universel et DMG
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          lipo -create -output ${{ matrix.paquet }} ${{ matrix.produit }} target/x86_64-apple-darwin/release/surveillance-reseau
+          lipo -archs ${{ matrix.paquet }}
+          mkdir dmg && cp ${{ matrix.paquet }} dmg/surveillance-reseau
+          hdiutil create -volname "Surveillance reseau" -srcfolder dmg -format UDZO ${{ matrix.paquet }}.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.paquet }}
-          path: ${{ matrix.paquet }}
+          path: ${{ matrix.paquet }}*
 
   publication:
     if: startsWith(github.ref, 'refs/tags/v')
