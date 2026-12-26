@@ -173,6 +173,8 @@ async function charger(){
         await fetch('/nom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac,[champ]:n.trim()})});charger()}});
     const c=el('button','',a.confiance?'Retirer la confiance':'Marquer connu');b.append(c);
     c.onclick=async()=>{await fetch('/nom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac,confiance:!a.confiance})});charger()};
+    if(a.en_ligne){const enCours=d.reverification||d.reverifications.includes(a.mac),v=el('button','',enCours?'Vérification…':'Revérifier');v.disabled=enCours;b.append(v);
+      v.onclick=async()=>{v.disabled=true;await fetch('/audit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac})});charger()}}
     const coupe=a.ip.lastIndexOf('.')+1,ip=el('span','ip',a.ip.slice(0,coupe)); // IP entière, fin mise en avant
     ip.append(el('b','',a.ip.slice(coupe)));
     const xp=el('button','','Présence');b.append(xp);

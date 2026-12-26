@@ -142,6 +142,7 @@ struct Etat {
     hotes_annonces: HashMap<String, String>, // MAC -> nom annoncé en DHCP par un appareil pas encore scanné
     maj: String,                             // étiquette de la mise à jour disponible, vide s'il n'y en a pas
     reverifier: bool,                        // audit de tous les appareils demandé depuis la page, pas encore terminé
+    a_reverifier: BTreeSet<String>,          // idem pour quelques appareils seulement (leurs MAC)
     reveil: Option<Sender<()>>,              // pour lancer un scan sans attendre le prochain tour
     internet: Option<Vec<internet::Redirection>>, // redirections ouvertes sur la box, None si elle ne répond pas en UPnP
 }
@@ -826,7 +827,7 @@ fn un_tour() -> Result<(), Box<dyn Error>> {
     let maintenant = chrono::Local::now();
     let t = maintenant.format(FORMAT_DATE).to_string();
     let limite = (maintenant - chrono::Duration::seconds(AUDIT_S)).format(FORMAT_DATE).to_string();
-    let (mut ev, sans_nom, cibles, tous) = {
+    let (mut ev, sans_nom, cibles, tous, demandes) = {
         let mut verrou = ETAT.lock().unwrap();
         let e = &mut *verrou;
         let ev = maj(&mut e.appareils, &vus, &t);
@@ -838,9 +839,12 @@ fn un_tour() -> Result<(), Box<dyn Error>> {
         let paire = |(m, a): (&String, &Appareil)| (m.clone(), a.ip.clone());
         let sans_nom: Vec<_> = e.appareils.iter().filter(|(_, a)| a.en_ligne && a.hote.is_empty()).map(paire).collect();
         let tous = e.reverifier; // demandé depuis la page : sans attendre l'heure de chaque appareil
-        let cibles: Vec<_> =
-            e.appareils.iter().filter(|(m, a)| vus.contains_key(*m) && (tous || a.audit < limite)).map(paire).collect();
-        (ev, sans_nom, cibles, tous)
+        let demandes = e.a_reverifier.clone();
+        let a_auditer = |(m, a): &(&String, &Appareil)| {
+            vus.contains_key(*m) && (tous || demandes.contains(*m) || a.audit < limite)
+        };
+        let cibles: Vec<_> = e.appareils.iter().filter(a_auditer).map(paire).collect();
+        (ev, sans_nom, cibles, tous, demandes)
     };
     // Hors verrou : la résolution de nom et l'audit peuvent bloquer plusieurs secondes.
     let hotes = par_map(&sans_nom, 32, |(_, ip)| nom_hote(ip));
@@ -851,6 +855,7 @@ fn un_tour() -> Result<(), Box<dyn Error>> {
     if tous {
         e.reverifier = false; // la demande de la page est servie
     }
+    e.a_reverifier.retain(|m| !demandes.contains(m)); // servies aussi (un appareil hors ligne n'est pas audité)
     for ((mac, _), h) in sans_nom.iter().zip(hotes) {
         if let Some(a) = e.appareils.get_mut(mac) {
             a.hote = h;
@@ -939,7 +944,7 @@ fn api() -> String {
     let (appareils, journal) = (appareils_json(), journal_json(200));
     let e = ETAT.lock().unwrap();
     // la clé n'est donnée qu'à la page, servie sur cet ordinateur seulement ; elle n'apparaît dans aucun outil MCP
-    json!({"scan": e.scan, "erreur": e.erreur, "annonces": e.annonces, "version": VERSION, "maj": e.maj, "cle_api": *CLE_API, "reverification": e.reverifier,
+    json!({"scan": e.scan, "erreur": e.erreur, "annonces": e.annonces, "version": VERSION, "maj": e.maj, "cle_api": *CLE_API, "reverification": e.reverifier, "reverifications": e.a_reverifier,
            "appareils": appareils, "journal": journal, "internet": internet::json(&e)})
     .to_string()
 }
@@ -1183,8 +1188,14 @@ fn servir() {
                     _ if !lu => (400, "text/plain", String::new()),
                     "/nom" => (modifier(&serde_json::from_str(&corps).unwrap_or(Value::Null)), "text/plain", String::new()),
                     "/audit" => {
+                        // corps {"mac": "…"} : cet appareil seulement ; sans MAC : tous
+                        let demande: Value = serde_json::from_str(&corps).unwrap_or(Value::Null);
                         let mut e = ETAT.lock().unwrap();
-                        e.reverifier = true;
+                        match demande["mac"].as_str() {
+                            Some(mac) if e.appareils.contains_key(mac) => drop(e.a_reverifier.insert(mac.to_string())),
+                            Some(_) => {} // MAC inconnue : rien à faire
+                            None => e.reverifier = true,
+                        }
                         if let Some(reveil) = &e.reveil {
                             let _ = reveil.send(());
                         }

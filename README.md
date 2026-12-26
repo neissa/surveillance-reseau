@@ -8,7 +8,7 @@ Un seul exécutable, écrit en Rust, pour Windows 64 bits et macOS (Apple Silico
 
 - **Appareils** : scan du réseau toutes les minutes, sans droits administrateur. Chaque appareil est suivi par son adresse MAC, avec son fabricant, son nom et un commentaire libre.
 - **Écoute passive** : les annonces que les appareils envoient d'eux-mêmes (mDNS, SSDP, DHCP, CoIoT Shelly) déclenchent un scan immédiat et complètent leur fiche.
-- **Exposition** : ports ouverts de chaque appareil, vérifiés toutes les heures ou à la demande (bouton « Revérifier les risques »), avec les risques repérés (Telnet, ADB, flux caméra sans mot de passe…).
+- **Exposition** : ports ouverts de chaque appareil, vérifiés toutes les heures ou à la demande (bouton « Revérifier les risques » pour tous, « Revérifier » sur chaque appareil), avec les risques repérés (Telnet, ADB, flux caméra sans mot de passe…).
 - **Shelly** : modèle, version du firmware, firmware en retard par rapport aux autres appareils du même modèle, et mise à jour disponible si le mot de passe est renseigné.
 - **Ouvert sur Internet** : redirections de ports de la box, lues en UPnP (lecture seule).
 - **Appareils de confiance** : marquez ceux que vous connaissez, un par un ou tous ceux affichés d'un coup ; les autres ressortent comme « non reconnus ».
