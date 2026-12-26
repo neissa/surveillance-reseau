@@ -24,6 +24,8 @@ h2{font-size:13px;font-weight:400;text-transform:uppercase;color:var(--sec);marg
 button{font:inherit;font-size:15px;color:var(--acc);background:none;border:0;padding:5px 8px;border-radius:8px;cursor:pointer}
 .actions{flex:none;display:flex;flex-direction:column;align-items:flex-end}
 .note{font-size:15px;font-style:italic}
+.inconnu{margin-left:8px;font-size:13px;font-weight:400;color:#b25000}
+@media(prefers-color-scheme:dark){.inconnu{color:#ff9f0a}}
 button:hover{background:var(--sep)}
 button:focus-visible{outline:2px solid var(--acc)}
 .heure{flex:none;width:6.5em}
@@ -42,7 +44,7 @@ input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
 <input type="search" id="ftexte" placeholder="Rechercher : nom, IP, MAC, modèle, firmware…" aria-label="Rechercher un appareil">
 <select id="fport" aria-label="Filtrer par port ouvert"></select>
 <select id="ffab" aria-label="Filtrer par fabricant"></select>
-<select id="fetat" aria-label="Filtrer par état"><option value="">Tous les états<option value="on">En ligne<option value="off">Hors ligne<option value="risque">À risque</select>
+<select id="fetat" aria-label="Filtrer par état"><option value="">Tous les états<option value="on">En ligne<option value="off">Hors ligne<option value="risque">À risque<option value="inconnu">Non reconnus</select>
 </div>
 <div class="card" id="appareils"></div>
 <h2 id="titre-journal">Journal <span id="jcompte"></span></h2>
@@ -71,7 +73,7 @@ function options(id,titre,valeurs){
 function filtrer(){
   const mots=$('ftexte').value.toLowerCase().split(/\s+/).filter(Boolean),p=$('fport').value,f=$('ffab').value,e=$('fetat').value;
   const vis=lignes.filter(({a,t})=>(!p||a.ports.includes(p))&&(!f||a.fabricant===f)
-    &&(!e||(e==='risque'?a.risques.length>0:a.en_ligne===(e==='on')))&&mots.every(w=>t.includes(w)));
+    &&(!e||(e==='risque'?a.risques.length>0:e==='inconnu'?!a.confiance:a.en_ligne===(e==='on')))&&mots.every(w=>t.includes(w)));
   $('compte').textContent=vis.length<lignes.length?'· '+vis.length+' sur '+lignes.length:'';
   $('appareils').replaceChildren(...(vis.length?vis.map(x=>x.r):[el('div','row sec','Aucun appareil ne correspond aux filtres')]));
 }
@@ -92,7 +94,7 @@ async function charger(){
   const d=await (await fetch('/api')).json();
   const l=d.appareils.sort((a,b)=>b.en_ligne-a.en_ligne||ipNum(a.ip)-ipNum(b.ip));
   $('resume').textContent=d.erreur?'Scan en échec : '+d.erreur:
-    d.scan?l.filter(a=>a.en_ligne).length+' en ligne · '+l.length+' connus · '+l.filter(a=>(a.risques||[]).length).length+' à risque · dernier scan '+d.scan.slice(11)+' · annonces reçues : '+(Object.entries(d.annonces).map(([k,n])=>k+' '+n).join(', ')||'aucune')+' · version '+d.version:'Premier scan en cours…';
+    d.scan?l.filter(a=>a.en_ligne).length+' en ligne · '+l.length+' connus · '+l.filter(a=>(a.risques||[]).length).length+' à risque · '+l.filter(a=>!a.confiance).length+' non reconnus · dernier scan '+d.scan.slice(11)+' · annonces reçues : '+(Object.entries(d.annonces).map(([k,n])=>k+' '+n).join(', ')||'aucune')+' · version '+d.version:'Premier scan en cours…';
   if(d.maj){const b=el('button','','Installer la version '+d.maj);$('resume').append(' ',b);
     b.onclick=()=>{b.disabled=true;fetch('/maj',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}}
   options('fport','Tous les ports',l.flatMap(a=>a.ports));
@@ -102,6 +104,7 @@ async function charger(){
     const dot=el('span','dot');dot.setAttribute('role','img');dot.setAttribute('aria-label',a.en_ligne?'En ligne':'Hors ligne');
     m.append(el('div','nom',a.nom||a.hote||a.modele||a.fabricant||'Appareil inconnu'),
       el('div','sec',[a.mac,a.nom&&a.hote,a.fabricant].filter(Boolean).join(' · ')+(a.en_ligne?'':' · vu le '+quand(a.dernier))));
+    if(!a.confiance)m.firstChild.append(el('span','inconnu','Non reconnu'));
     const tech=el('div','sec libre',[a.modele,a.fw&&'firmware '+a.fw].filter(Boolean).join(' · '));
     a.ports.forEach((p,i)=>{
       const n=parseInt(p),modele=OUVRE[n];
@@ -118,6 +121,8 @@ async function charger(){
       const x=el('button','',libelle);b.append(x);
       x.onclick=async()=>{const n=prompt(question,valeur);if(n==null)return;
         await fetch('/nom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac,[champ]:n.trim()})});charger()}});
+    const c=el('button','',a.confiance?'Retirer la confiance':'Marquer connu');b.append(c);
+    c.onclick=async()=>{await fetch('/nom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac,confiance:!a.confiance})});charger()};
     const coupe=a.ip.lastIndexOf('.')+1,ip=el('span','ip',a.ip.slice(0,coupe)); // IP entière, fin mise en avant
     ip.append(el('b','',a.ip.slice(coupe)));
     r.append(dot,ip,m,b);return {a,r,t:(a.ip+' '+m.textContent).toLowerCase()}});
