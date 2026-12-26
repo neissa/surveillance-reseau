@@ -15,6 +15,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
+mod alertes;
+
 /// Dossier des données (reseau.db, config.json, oui.csv) : premier argument, sinon dossier courant.
 static DOSSIER: LazyLock<std::path::PathBuf> =
     LazyLock::new(|| std::env::args().nth(1).unwrap_or_else(|| ".".into()).into());
@@ -30,18 +32,38 @@ const PAUSE_MIN: u64 = 15; // secondes minimum entre deux scans, même si des ap
 const ABSENCES_MAX: u32 = 3; // scans manqués avant « Déconnecté » (les téléphones en veille ratent des scans)
 const AUDIT_S: i64 = 3600; // secondes entre deux audits d'un même appareil
 
-/// Durée de conservation du journal, en jours : réglage `journal_jours` de config.json, lu au démarrage.
-/// Le fichier est créé avec la valeur par défaut s'il n'existe pas.
-static JOURNAL_JOURS: LazyLock<i64> = LazyLock::new(|| {
+/// Réglages de config.json ; un réglage absent du fichier prend sa valeur par défaut.
+#[derive(Deserialize)]
+#[serde(default)]
+struct Config {
+    /// Durée de conservation du journal, en jours.
+    journal_jours: i64,
+    /// Notifications du système (nouvel appareil, nouveau risque).
+    alertes: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { journal_jours: 365, alertes: true }
+    }
+}
+
+/// config.json, lu au démarrage. Le fichier est créé avec les valeurs par défaut s'il n'existe pas.
+static CONFIG: LazyLock<Config> = LazyLock::new(|| {
     let f = chemin("config.json");
     if !f.exists() {
-        let _ = std::fs::write(&f, "{\n  \"journal_jours\": 365\n}\n");
+        let _ = std::fs::write(&f, "{\n  \"journal_jours\": 365,\n  \"alertes\": true\n}\n");
     }
-    let lu = std::fs::read_to_string(&f).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    lu.and_then(|v| v["journal_jours"].as_i64()).filter(|j| *j > 0).unwrap_or_else(|| {
-        eprintln!("config.json : « journal_jours » absent ou invalide, 365 jours utilisés");
-        365
-    })
+    let lu = std::fs::read_to_string(&f).ok().and_then(|s| serde_json::from_str::<Config>(&s).ok());
+    let mut c = lu.unwrap_or_else(|| {
+        eprintln!("config.json : illisible ou invalide, réglages par défaut utilisés");
+        Config::default()
+    });
+    if c.journal_jours <= 0 {
+        eprintln!("config.json : « journal_jours » invalide, 365 jours utilisés");
+        c.journal_jours = 365;
+    }
+    c
 });
 const FORMAT_DATE: &str = "%Y-%m-%dT%H:%M:%S";
 
@@ -789,11 +811,17 @@ fn un_tour() -> Result<(), Box<dyn Error>> {
         ev.extend(ecarts(a, &r).into_iter().map(|quoi| (quoi, mac.clone())));
         (a.ports, a.modele, a.fw, a.risques, a.audit) = (r.ports, r.modele, r.fw, r.risques, t.clone());
     }
+    let nom = |mac: &str| e.appareils.get(mac).map_or(mac.to_string(), |a| format!("{} ({})", nom_affiche(mac, a), a.ip));
+    let a_notifier = if CONFIG.alertes { alertes::alertes(&ev, nom) } else { Vec::new() };
     let base = DB.lock().unwrap();
     enregistrer(&base, &e.appareils, &t, &ev)?;
-    purger(&base, *JOURNAL_JOURS)?;
+    purger(&base, CONFIG.journal_jours)?;
     e.scan = t;
     e.erreur.clear();
+    drop((base, verrou)); // hors verrou : l'affichage d'une notification peut prendre du temps
+    for (titre, texte) in a_notifier {
+        notifier(&titre, &texte);
+    }
     Ok(())
 }
 
@@ -1035,7 +1063,7 @@ fn servir() {
 }
 
 fn main() {
-    LazyLock::force(&JOURNAL_JOURS); // lit (ou crée) config.json dès le lancement
+    LazyLock::force(&CONFIG); // lit (ou crée) config.json dès le lancement
     let (reveil, attente) = std::sync::mpsc::channel();
     let signe_de_vie: fn(&[u8]) -> Option<Indice> = |_| Some(Indice::default()); // seule l'IP source compte
     ecouter("mDNS", 5353, Some(Ipv4Addr::new(224, 0, 0, 251)), signe_de_vie, reveil.clone());
