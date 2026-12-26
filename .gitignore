@@ -5,6 +5,7 @@
 reseau.db*
 *.bak
 config.json
+cle_api.txt
 surveillance.log*
 
 # liste des fabricants IEEE, à retélécharger : https://standards-oui.ieee.org/oui/oui.csv

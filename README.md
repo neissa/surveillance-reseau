@@ -1,0 +1,87 @@
+# Surveillance réseau
+
+Un petit programme qui surveille le réseau local de la maison : il liste les appareils connectés, regarde ce que chacun expose, et tient un journal de ce qui change. Tout reste sur votre ordinateur ; la page n'est accessible que depuis lui.
+
+Un seul exécutable, écrit en Rust, pour Windows 64 bits et macOS (Apple Silicon).
+
+## Ce qu'il fait
+
+- **Appareils** : scan du réseau toutes les minutes, sans droits administrateur. Chaque appareil est suivi par son adresse MAC, avec son fabricant, son nom et un commentaire libre.
+- **Écoute passive** : les annonces que les appareils envoient d'eux-mêmes (mDNS, SSDP, DHCP, CoIoT Shelly) déclenchent un scan immédiat et complètent leur fiche.
+- **Exposition** : ports ouverts de chaque appareil, vérifiés toutes les heures, avec les risques repérés (Telnet, ADB, flux caméra sans mot de passe…).
+- **Shelly** : modèle, version du firmware, firmware en retard par rapport aux autres appareils du même modèle, et mise à jour disponible si le mot de passe est renseigné.
+- **Ouvert sur Internet** : redirections de ports de la box, lues en UPnP (lecture seule).
+- **Appareils de confiance** : marquez ceux que vous connaissez, les autres ressortent comme « non reconnus ».
+- **Historique de présence** : frise des 7 derniers jours pour chaque appareil.
+- **Journal** : connexions, déconnexions, ports ouverts ou fermés, changements de firmware, conservés un an par défaut.
+- **Alertes** : notification du système quand un appareil inconnu arrive ou qu'un risque apparaît.
+- **Assistants (MCP)** : un assistant comme Claude peut interroger l'outil, avec une clé d'API.
+- **Mises à jour** : le programme se met à jour depuis les publications de ce dépôt.
+
+## Installation
+
+1. Téléchargez l'exécutable de votre système dans les [publications](https://github.com/neissa/surveillance-reseau/releases/latest).
+2. Placez-le dans un dossier à lui : il y range ses données.
+3. (Facultatif) Ajoutez-y la liste des fabricants de l'IEEE, [oui.csv](https://standards-oui.ieee.org/oui/oui.csv), pour afficher les marques.
+4. Lancez-le, puis ouvrez <http://127.0.0.1:8737>.
+
+Sous macOS, rendez-le exécutable d'abord : `chmod +x surveillance-reseau-macos-arm64`.
+
+Sous Windows, une icône bleue apparaît dans la zone de notification. Son menu propose d'ouvrir l'application, de rechercher une mise à jour, de l'installer et de quitter. Pour recevoir les annonces des appareils, le pare-feu doit autoriser le programme en entrée sur les ports UDP 67, 1900, 5353 et 5683.
+
+Le premier argument de la ligne de commande choisit le dossier des données ; sans argument, c'est le dossier courant.
+
+## Fichiers du dossier de données
+
+| Fichier | Contenu |
+|---|---|
+| `reseau.db` | Appareils et journal (SQLite) |
+| `config.json` | Réglages, créé au premier lancement |
+| `cle_api.txt` | Clé d'API pour les assistants, créée au premier lancement |
+| `surveillance.log` | Messages d'erreur, quand le programme tourne sans console |
+| `oui.csv` | Liste des fabricants (facultatif) |
+
+## Réglages (`config.json`)
+
+| Réglage | Défaut | Rôle |
+|---|---|---|
+| `journal_jours` | `365` | Durée de conservation du journal, en jours |
+| `alertes` | `true` | Notifications du système |
+| `shelly_mot_de_passe` | `""` | Mot de passe des Shelly, pour lire les mises à jour de firmware disponibles |
+
+Le programme relit ce fichier à chaque lancement.
+
+## Accès pour un assistant (MCP)
+
+Le serveur MCP répond sur `http://127.0.0.1:8737/mcp`, depuis cet ordinateur seulement. Chaque requête doit porter l'en-tête `Authorization: Bearer <clé>`. La clé et la commande de branchement pour Claude Code se copient depuis le bas de la page. Pour changer de clé, supprimez `cle_api.txt` et relancez.
+
+| Outil | Rôle |
+|---|---|
+| `appareils` | Liste des appareils, filtrable par texte, port ou état |
+| `journal` | Évènements récents |
+| `presence` | Périodes en ligne d'un appareil sur 7 jours |
+| `internet` | Ports ouverts vers l'extérieur par la box |
+| `modifier_appareil` | Nom, commentaire et confiance d'un appareil (seule écriture permise) |
+
+## Compiler
+
+Il faut [Rust](https://rustup.rs) et un compilateur C (pour SQLite).
+
+```
+cargo test --release
+cargo build --release
+```
+
+Chaque push lance les tests et la compilation sur Windows et macOS. Pousser un tag `v1.2.3`, égal à la version de `Cargo.toml`, publie les exécutables.
+
+## Limites connues
+
+- Le scan suppose un réseau en /24 sur l'interface par défaut.
+- Sous macOS : pas d'icône ni de notification, la mise à jour se lance depuis la page ; cette version est compilée et testée automatiquement, mais peu essayée en conditions réelles.
+- Le firmware des caméras n'est pas lisible sans leurs identifiants.
+- Un appareil qui change d'adresse MAC (adresse privée des téléphones) apparaît comme nouveau.
+- Les mises à jour ne sont pas signées : le programme se fie à HTTPS et à ce dépôt.
+
+## Licence
+
+[MIT](LICENSE)

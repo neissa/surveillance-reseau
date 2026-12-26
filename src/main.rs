@@ -379,6 +379,29 @@ fn scanner() -> Result<Vus, Box<dyn Error>> {
     Ok(lire_voisins(&table_arp(&moi)?, &prefixe))
 }
 
+/// Clé demandée aux assistants qui se branchent sur /mcp : fichier cle_api.txt du dossier de données,
+/// créé au premier lancement. Le supprimer puis relancer le programme en fabrique une nouvelle.
+static CLE_API: LazyLock<String> = LazyLock::new(|| {
+    let f = chemin("cle_api.txt");
+    let lue = std::fs::read_to_string(&f).ok().map(|c| c.trim().to_string()).filter(|c| c.len() >= 32);
+    lue.unwrap_or_else(|| {
+        let mut octets = [0u8; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut octets).expect("pas de source d'aléa");
+        let cle: String = octets.iter().map(|o| format!("{o:02x}")).collect();
+        if let Err(err) = std::fs::write(&f, &cle) {
+            eprintln!("cle_api.txt non écrit ({err}) : la clé changera au prochain lancement");
+        }
+        cle
+    })
+});
+
+/// Vrai si l'en-tête Authorization porte la bonne clé. La comparaison ne s'arrête pas à la première
+/// différence, pour que le temps de réponse ne renseigne pas sur la clé.
+fn cle_valide(entete: &str, cle: &str) -> bool {
+    let recue = entete.strip_prefix("Bearer ").unwrap_or("").as_bytes();
+    recue.len() == cle.len() && recue.iter().zip(cle.as_bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0
+}
+
 /// Commande externe lancée sans fenêtre : ce programme n'a pas de console, Windows en ouvrirait une à chaque appel.
 fn commande(programme: &str) -> std::process::Command {
     let mut c = std::process::Command::new(programme);
@@ -909,7 +932,8 @@ fn journal_json(limite: usize) -> Vec<Value> {
 fn api() -> String {
     let (appareils, journal) = (appareils_json(), journal_json(200));
     let e = ETAT.lock().unwrap();
-    json!({"scan": e.scan, "erreur": e.erreur, "annonces": e.annonces, "version": VERSION, "maj": e.maj,
+    // la clé n'est donnée qu'à la page, servie sur cet ordinateur seulement ; elle n'apparaît dans aucun outil MCP
+    json!({"scan": e.scan, "erreur": e.erreur, "annonces": e.annonces, "version": VERSION, "maj": e.maj, "cle_api": *CLE_API,
            "appareils": appareils, "journal": journal, "internet": internet::json(&e)})
     .to_string()
 }
@@ -1156,6 +1180,9 @@ fn servir() {
                         mettre_a_jour();
                         (202, "text/plain", String::new())
                     }
+                    "/mcp" if !cle_valide(&entete(&req, "Authorization"), &CLE_API) => {
+                        (401, "text/plain", "Clé d'API manquante ou fausse : en-tête « Authorization: Bearer <clé> ».".into())
+                    }
                     "/mcp" => match mcp(&corps) {
                         Some(reponse) => (200, "application/json", reponse),
                         None => (202, "text/plain", String::new()),
@@ -1372,6 +1399,16 @@ mod tests {
         let r = confirmer(&a, rate, &mut doutes);
         assert_eq!((r.ports.clone(), doutes.is_empty()), (vec![443], true));
         assert_eq!(ecarts(&a, &r), ["Port fermé 80 (HTTP)"]); // second raté de suite : fermé
+    }
+
+    #[test]
+    fn cle_d_api() {
+        let cle = "0123456789abcdef0123456789abcdef";
+        assert!(cle_valide(&format!("Bearer {cle}"), cle));
+        assert!(!cle_valide(cle, cle)); // sans « Bearer »
+        assert!(!cle_valide("Bearer 0123456789abcdef0123456789abcdeX", cle));
+        assert!(!cle_valide("Bearer 0123", cle));
+        assert!(!cle_valide("", cle));
     }
 
     #[test]
