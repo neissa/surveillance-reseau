@@ -109,6 +109,7 @@ struct Appareil {
     risques: Vec<String>,
     audit: String, // date du dernier audit, vide si jamais audité
     commentaire: String, // note libre saisie par l'utilisateur
+    confiance: bool, // appareil reconnu par l'utilisateur ; faux : possible intrus
 }
 
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -141,6 +142,12 @@ static ETAT: LazyLock<Mutex<Etat>> = LazyLock::new(|| {
 /// Base SQLite reseau.db : tables `appareils` (état courant) et `journal` (évènements).
 /// Ordre des verrous : ETAT puis DB, jamais l'inverse.
 static DB: LazyLock<Mutex<Connection>> = LazyLock::new(|| {
+    if cfg!(test) {
+        // les tests ne doivent jamais toucher au reseau.db réel : base en mémoire
+        let c = Connection::open_in_memory().unwrap();
+        creer_tables(&c).unwrap();
+        return Mutex::new(c);
+    }
     let c = Connection::open(chemin("reseau.db")).expect("impossible d'ouvrir reseau.db");
     creer_tables(&c).and_then(|_| importer_json(&c)).expect("base reseau.db inutilisable");
     Mutex::new(c)
@@ -154,7 +161,14 @@ fn creer_tables(c: &Connection) -> rusqlite::Result<()> {
             ports TEXT NOT NULL, modele TEXT NOT NULL, fw TEXT NOT NULL, risques TEXT NOT NULL, audit TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS journal(
             id INTEGER PRIMARY KEY, t TEXT NOT NULL, quoi TEXT NOT NULL, mac TEXT NOT NULL, ip TEXT NOT NULL, nom TEXT NOT NULL);",
-    )
+    )?;
+    // Colonne `confiance`, ajoutée après coup : toujours la dernière, que la base soit neuve ou ancienne.
+    let presente: i64 =
+        c.query_row("SELECT count(*) FROM pragma_table_info('appareils') WHERE name = 'confiance'", [], |r| r.get(0))?;
+    if presente == 0 {
+        c.execute_batch("ALTER TABLE appareils ADD COLUMN confiance INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
 }
 
 const AJOUT_JOURNAL: &str = "INSERT INTO journal (t, quoi, mac, ip, nom) VALUES (?1, ?2, ?3, ?4, ?5)";
@@ -164,10 +178,10 @@ fn enregistrer(c: &Connection, parc: &Parc, t: &str, ev: &[(String, String)]) ->
     let tx = c.unchecked_transaction()?;
     for (mac, a) in parc {
         tx.execute(
-            "INSERT OR REPLACE INTO appareils VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT OR REPLACE INTO appareils VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 mac, a.ip, a.hote, a.nom, a.commentaire, a.premier, a.dernier, a.en_ligne, a.absences,
-                json!(a.ports).to_string(), a.modele, a.fw, json!(a.risques).to_string(), a.audit
+                json!(a.ports).to_string(), a.modele, a.fw, json!(a.risques).to_string(), a.audit, a.confiance
             ],
         )?;
     }
@@ -191,7 +205,7 @@ fn liste<T: serde::de::DeserializeOwned + Default>(r: &rusqlite::Row, i: usize) 
 
 fn lire_parc(c: &Connection) -> rusqlite::Result<Parc> {
     let mut s = c.prepare(
-        "SELECT mac, ip, hote, nom, commentaire, premier, dernier, en_ligne, absences, ports, modele, fw, risques, audit
+        "SELECT mac, ip, hote, nom, commentaire, premier, dernier, en_ligne, absences, ports, modele, fw, risques, audit, confiance
          FROM appareils",
     )?;
     let lignes = s.query_map([], |r| {
@@ -209,6 +223,7 @@ fn lire_parc(c: &Connection) -> rusqlite::Result<Parc> {
             fw: r.get(11)?,
             risques: liste(r, 12)?,
             audit: r.get(13)?,
+            confiance: r.get(14)?,
         };
         Ok((r.get(0)?, a))
     })?;
@@ -893,7 +908,7 @@ fn api() -> String {
 }
 
 /// Serveur MCP minimal (JSON-RPC sur POST /mcp) : rend l'outil interrogeable par un LLM.
-/// Seule écriture permise : le nom et le commentaire d'un appareil.
+/// Seule écriture permise : le nom, le commentaire et la confiance d'un appareil.
 /// Renvoie `None` pour une notification, qui n'attend pas de réponse.
 fn mcp(corps: &str) -> Option<String> {
     let d: Value = serde_json::from_str(corps).unwrap_or(Value::Null);
@@ -928,7 +943,8 @@ fn outils_mcp() -> Value {
             "inputSchema": {"type": "object", "properties": {
                 "texte": texte,
                 "port": {"type": "integer", "description": "Ne garder que les appareils dont ce port est ouvert"},
-                "etat": {"type": "string", "enum": ["en_ligne", "hors_ligne", "risque"]},
+                "etat": {"type": "string", "enum": ["en_ligne", "hors_ligne", "risque", "inconnu"],
+                         "description": "« inconnu » : appareils non marqués de confiance (champ « confiance » faux), intrus possibles"},
             }},
         },
         {
@@ -942,12 +958,13 @@ fn outils_mcp() -> Value {
         },
         {
             "name": "modifier_appareil",
-            "description": "Donne un nom et/ou un commentaire à un appareil, désigné par son adresse MAC (lue avec l'outil « appareils »). \
-                            Un champ omis n'est pas touché ; une chaîne vide l'efface.",
+            "description": "Donne un nom et/ou un commentaire à un appareil, ou le marque de confiance, désigné par son adresse MAC \
+                            (lue avec l'outil « appareils »). Un champ omis n'est pas touché ; une chaîne vide l'efface.",
             "inputSchema": {"type": "object", "required": ["mac"], "properties": {
                 "mac": {"type": "string", "description": "Adresse MAC, par exemple 8c:90:2d:00:00:01"},
                 "nom": {"type": "string", "description": "Nom affiché (60 caractères au plus)"},
                 "commentaire": {"type": "string", "description": "Note libre : emplacement, usage, propriétaire… (500 caractères au plus)"},
+                "confiance": {"type": "boolean", "description": "Vrai : appareil reconnu (de confiance) ; faux : retire la confiance"},
             }},
         },
     ]})
@@ -972,6 +989,7 @@ fn appeler_outil(nom: &str, args: &Value) -> Value {
                     Some("en_ligne") => v["en_ligne"] == true,
                     Some("hors_ligne") => v["en_ligne"] == false,
                     Some("risque") => v["risques"].as_array().is_some_and(|r| !r.is_empty()),
+                    Some("inconnu") => v["confiance"] == false,
                     _ => true,
                 })
                 .collect();
@@ -989,7 +1007,7 @@ fn appeler_outil(nom: &str, args: &Value) -> Value {
             let texte = match code {
                 204 => "Appareil modifié",
                 404 => "Aucun appareil connu avec cette adresse MAC",
-                400 => "Il faut « mac », et « nom » ou « commentaire »",
+                400 => "Il faut « mac », et « nom », « commentaire » ou « confiance » (booléen)",
                 _ => "Échec de l'enregistrement",
             };
             return json!({"content": [{"type": "text", "text": texte}], "isError": code != 204});
@@ -999,10 +1017,13 @@ fn appeler_outil(nom: &str, args: &Value) -> Value {
     json!({"content": [{"type": "text", "text": resultat.to_string()}]})
 }
 
-/// Change le nom et/ou le commentaire d'un appareil (`{mac, nom?, commentaire?}`) ; renvoie le code HTTP.
+/// Change le nom, le commentaire et/ou la confiance d'un appareil (`{mac, nom?, commentaire?, confiance?}`) ;
+/// renvoie le code HTTP.
 fn modifier(d: &Value) -> u16 {
-    let (nom, commentaire) = (d["nom"].as_str(), d["commentaire"].as_str());
-    let Some(mac) = d["mac"].as_str().filter(|_| nom.is_some() || commentaire.is_some()) else { return 400 };
+    let (nom, commentaire, confiance) = (d["nom"].as_str(), d["commentaire"].as_str(), d["confiance"].as_bool());
+    let Some(mac) = d["mac"].as_str().filter(|_| nom.is_some() || commentaire.is_some() || confiance.is_some()) else {
+        return 400;
+    };
     let mut e = ETAT.lock().unwrap();
     let Some(a) = e.appareils.get_mut(&mac.to_lowercase()) else { return 404 };
     if let Some(n) = nom {
@@ -1011,7 +1032,62 @@ fn modifier(d: &Value) -> u16 {
     if let Some(c) = commentaire {
         a.commentaire = c.chars().take(500).collect();
     }
+    if let Some(c) = confiance {
+        a.confiance = c;
+    }
     if sauver(&e.appareils).is_ok() { 204 } else { 500 }
+}
+
+#[cfg(test)]
+mod tests_confiance {
+    use super::*;
+
+    #[test]
+    fn migration_de_l_ancien_schema() {
+        let c = Connection::open_in_memory().unwrap();
+        // table telle que créée avant les appareils de confiance
+        c.execute_batch(
+            "CREATE TABLE appareils(
+                mac TEXT PRIMARY KEY, ip TEXT NOT NULL, hote TEXT NOT NULL, nom TEXT NOT NULL, commentaire TEXT NOT NULL,
+                premier TEXT NOT NULL, dernier TEXT NOT NULL, en_ligne INTEGER NOT NULL, absences INTEGER NOT NULL,
+                ports TEXT NOT NULL, modele TEXT NOT NULL, fw TEXT NOT NULL, risques TEXT NOT NULL, audit TEXT NOT NULL);
+             INSERT INTO appareils VALUES ('aa:bb:cc:00:00:01', '10.0.0.5', '', 'Salon', 'note', 't1', 't2', 1, 0, '[80]', '', '', '[]', '');",
+        )
+        .unwrap();
+        creer_tables(&c).unwrap();
+        creer_tables(&c).unwrap(); // second lancement : la colonne existe déjà, rien à refaire
+        let mut parc = lire_parc(&c).unwrap();
+        let a = parc.get_mut("aa:bb:cc:00:00:01").unwrap();
+        assert_eq!((a.nom.as_str(), a.commentaire.as_str(), a.ports.clone(), a.confiance), ("Salon", "note", vec![80], false));
+        a.confiance = true;
+        enregistrer(&c, &parc, "", &[]).unwrap();
+        assert_eq!(lire_parc(&c).unwrap(), parc);
+    }
+
+    #[test]
+    fn confiance_par_mcp() {
+        let mac = "aa:bb:cc:00:00:02";
+        let a = Appareil { ip: "10.0.0.6".into(), nom: "Imprimante".into(), ..Default::default() };
+        ETAT.lock().unwrap().appareils.insert(mac.into(), a);
+        let outil = |nom: &str, args: Value| {
+            let corps = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": nom, "arguments": args}});
+            serde_json::from_str::<Value>(&mcp(&corps.to_string()).unwrap()).unwrap()["result"].clone()
+        };
+        let inconnus = || {
+            let r = outil("appareils", json!({"texte": mac, "etat": "inconnu"}));
+            serde_json::from_str::<Value>(r["content"][0]["text"].as_str().unwrap()).unwrap()["nombre"].clone()
+        };
+        assert_eq!(inconnus(), 1);
+        assert_eq!(modifier(&json!({"mac": mac, "confiance": "oui"})), 400); // pas un booléen
+        assert_eq!(modifier(&json!({"mac": "aa:bb:cc:00:00:99", "confiance": true})), 404);
+        assert_eq!(outil("modifier_appareil", json!({"mac": mac, "confiance": true}))["isError"], false);
+        assert_eq!(inconnus(), 0);
+        let lu = lire_parc(&DB.lock().unwrap()).unwrap();
+        assert_eq!((lu[mac].confiance, lu[mac].nom.as_str()), (true, "Imprimante")); // enregistré, nom intact
+        assert_eq!(appareils_json().iter().find(|v| v["mac"] == mac).unwrap()["confiance"], true);
+        assert_eq!(modifier(&json!({"mac": mac, "confiance": false})), 204);
+        assert_eq!(inconnus(), 1);
+    }
 }
 
 fn entete(req: &tiny_http::Request, nom: &'static str) -> String {
