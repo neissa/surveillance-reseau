@@ -240,7 +240,16 @@ fn ligne_passerelle(moi: &str) -> std::io::Result<String> {
 fn ligne_passerelle(_moi: &str) -> std::io::Result<String> {
     let route = sortie("route", &["-n", "get", "default"])?;
     let ip = route.lines().find_map(|l| l.trim().strip_prefix("gateway: ")).unwrap_or_default();
-    Ok(arp_unix(&sortie("arp", &["-n", ip])?))
+    // macOS oublie l'adresse MAC d'une passerelle peu sollicitée : un paquet UDP vide la lui fait redemander
+    let _ = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.send_to(&[], format!("{ip}:9")));
+    std::thread::sleep(Duration::from_millis(500));
+    let arp = sortie("arp", &["-n", ip])?;
+    let ligne = arp_unix(&arp);
+    if lire_voisins(&ligne, "").is_empty() {
+        // dit ce que le système a répondu : sans cela, la panne ne se diagnostique qu'à tâtons
+        return Err(std::io::Error::other(format!("passerelle « {ip} » sans adresse MAC (arp : {})", arp.trim())));
+    }
+    Ok(ligne)
 }
 
 fn creer_tables(c: &Connection) -> rusqlite::Result<()> {
