@@ -16,6 +16,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 mod alertes;
+mod trace;
 
 /// Dossier des données (reseau.db, config.json, oui.csv) : premier argument, sinon dossier courant.
 static DOSSIER: LazyLock<std::path::PathBuf> =
@@ -1139,6 +1140,7 @@ fn servir() {
 }
 
 fn main() {
+    trace::installer(); // avant tout le reste : les erreurs vont dans surveillance.log s'il n'y a pas de console
     LazyLock::force(&CONFIG); // lit (ou crée) config.json dès le lancement
     let (reveil, attente) = std::sync::mpsc::channel();
     let signe_de_vie: fn(&[u8]) -> Option<Indice> = |_| Some(Indice::default()); // seule l'IP source compte
