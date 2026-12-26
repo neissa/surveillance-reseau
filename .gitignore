@@ -1,0 +1,10 @@
+# compilation
+/target
+
+# données du réseau surveillé : restent sur la machine
+reseau.db*
+*.bak
+config.json
+
+# liste des fabricants IEEE, à retélécharger : https://standards-oui.ieee.org/oui/oui.csv
+oui.csv

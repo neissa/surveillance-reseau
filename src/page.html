@@ -1,0 +1,130 @@
+<!doctype html><html lang="fr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Réseau</title>
+<style>
+:root{color-scheme:light dark;--bg:#f2f2f7;--card:#fff;--txt:#000;--sec:#6e6e73;--sep:#3c3c4329;--acc:#007aff;--ok:#34c759;--off:#c7c7cc;--bad:#d70015}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--txt:#fff;--sec:#98989f;--sep:#54545899;--acc:#0a84ff;--ok:#30d158;--off:#48484a;--bad:#ff453a}}
+body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:24px 16px 48px}
+h1{font-size:34px;font-weight:700;letter-spacing:-.4px;margin:16px 0 2px}
+h2{font-size:13px;font-weight:400;text-transform:uppercase;color:var(--sec);margin:28px 16px 8px}
+#resume,.sec{color:var(--sec);font-size:15px}
+.card{background:var(--card);border-radius:12px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:10px 16px;min-height:44px;box-sizing:border-box}
+.row+.row{border-top:.5px solid var(--sep)}
+.dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--off)}
+.on .dot{background:var(--ok)}
+.row:not(.on) .nom,.row:not(.on) .ip b{color:var(--sec)}
+.ip{flex:none;min-width:6.6em;text-align:right;white-space:nowrap;color:var(--sec);font-size:15px;font-variant-numeric:tabular-nums}
+.ip b{color:var(--txt);font-size:20px;font-weight:600}
+.mid{flex:1;min-width:0}
+.mid div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec{font-variant-numeric:tabular-nums}
+.mid .libre{white-space:normal}
+.risque{color:var(--bad);font-size:15px}
+button{font:inherit;font-size:15px;color:var(--acc);background:none;border:0;padding:5px 8px;border-radius:8px;cursor:pointer}
+.actions{flex:none;display:flex;flex-direction:column;align-items:flex-end}
+.note{font-size:15px;font-style:italic}
+button:hover{background:var(--sep)}
+button:focus-visible{outline:2px solid var(--acc)}
+.heure{flex:none;width:6.5em}
+a{color:var(--acc);text-decoration:none}
+a:hover{text-decoration:underline}
+a:focus-visible{outline:2px solid var(--acc);border-radius:4px}
+.filtres{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+input,select{font:inherit;font-size:15px;color:var(--txt);background:var(--card);border:.5px solid var(--sep);border-radius:10px;padding:8px 10px;min-height:38px;box-sizing:border-box;max-width:100%}
+input{flex:1;min-width:12em}
+input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
+</style>
+<main><h1>Réseau</h1><div id="resume" role="status">Premier scan en cours…</div>
+<p><a href="#titre-journal">Voir le journal des évènements ↓</a></p>
+<h2>Appareils <span id="compte"></span></h2>
+<div class="filtres">
+<input type="search" id="ftexte" placeholder="Rechercher : nom, IP, MAC, modèle, firmware…" aria-label="Rechercher un appareil">
+<select id="fport" aria-label="Filtrer par port ouvert"></select>
+<select id="ffab" aria-label="Filtrer par fabricant"></select>
+<select id="fetat" aria-label="Filtrer par état"><option value="">Tous les états<option value="on">En ligne<option value="off">Hors ligne<option value="risque">À risque</select>
+</div>
+<div class="card" id="appareils"></div>
+<h2 id="titre-journal">Journal <span id="jcompte"></span></h2>
+<div class="filtres">
+<input type="search" id="jtexte" placeholder="Rechercher : appareil, IP, MAC, date (25/12)…" aria-label="Rechercher dans le journal">
+<select id="jtype" aria-label="Filtrer par type d'évènement"></select>
+</div><div class="card" id="journal"></div></main>
+<script>
+const $=id=>document.getElementById(id);
+const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
+const quand=t=>t?t.slice(8,10)+'/'+t.slice(5,7)+' '+t.slice(11,16):'';
+const ipNum=ip=>ip.split('.').reduce((n,x)=>n*256+ +x,0);
+// Adresse qui ouvre chaque port dans l'outil adapté (@ = ip:port) ; les ports absents n'ont pas d'outil standard.
+const OUVRE={21:'ftp://@',22:'ssh://@',23:'telnet://@',80:'http://@',443:'https://@',445:'smb://@',554:'rtsp://@/stream1',
+  1400:'http://@/status',8080:'http://@',8443:'https://@',8554:'rtsp://@/stream1'};
+let lignes=[];
+// Remplit une liste déroulante avec les valeurs présentes et leur nombre, en gardant le choix en cours.
+function options(id,titre,valeurs){
+  const s=$(id),n={};valeurs.forEach(x=>n[x]=(n[x]||0)+1);
+  const cles=Object.keys(n).sort((a,b)=>a.localeCompare(b,'fr',{numeric:true})),sig=cles.map(x=>x+n[x]).join('|');
+  if(s.dataset.sig===sig)return; // inchangé : ne pas refermer la liste sous le doigt de l'utilisateur
+  const choix=s.value;s.dataset.sig=sig;
+  s.replaceChildren(new Option(titre,''),...cles.map(x=>new Option(x+' ('+n[x]+')',x)));
+  s.value=choix;if(s.selectedIndex<0)s.value='';
+}
+function filtrer(){
+  const mots=$('ftexte').value.toLowerCase().split(/\s+/).filter(Boolean),p=$('fport').value,f=$('ffab').value,e=$('fetat').value;
+  const vis=lignes.filter(({a,t})=>(!p||a.ports.includes(p))&&(!f||a.fabricant===f)
+    &&(!e||(e==='risque'?a.risques.length>0:a.en_ligne===(e==='on')))&&mots.every(w=>t.includes(w)));
+  $('compte').textContent=vis.length<lignes.length?'· '+vis.length+' sur '+lignes.length:'';
+  $('appareils').replaceChildren(...(vis.length?vis.map(x=>x.r):[el('div','row sec','Aucun appareil ne correspond aux filtres')]));
+}
+['ftexte','fport','ffab','fetat'].forEach(id=>$(id).oninput=filtrer);
+let journal=[];
+const GENRES=['Nouvel appareil','Connecté','Déconnecté','IP','Port ouvert','Port fermé','Firmware','Risque'];
+const genre=e=>{const g=GENRES.find(g=>e.quoi.startsWith(g))||'Autre';return g==='IP'?"Changement d'IP":g};
+function filtrerJournal(){
+  const mots=$('jtexte').value.toLowerCase().split(/\s+/).filter(Boolean),g=$('jtype').value;
+  const vis=journal.filter(e=>(!g||genre(e)===g)&&mots.every(w=>(quand(e.t)+' '+e.quoi+' '+e.nom+' '+e.ip+' '+e.mac).toLowerCase().includes(w)));
+  $('jcompte').textContent=vis.length<journal.length?'· '+vis.length+' sur '+journal.length:'';
+  $('journal').replaceChildren(...(vis.length?vis.map(e=>{
+    const r=el('div','row');r.append(el('span','sec heure',quand(e.t)),el('span','mid',e.quoi+' — '+e.nom+' ('+e.ip+')'));return r})
+    :[el('div','row sec',journal.length?'Aucun évènement ne correspond aux filtres':'Aucun évènement pour le moment')]));
+}
+['jtexte','jtype'].forEach(id=>$(id).oninput=filtrerJournal);
+async function charger(){
+  const d=await (await fetch('/api')).json();
+  const l=d.appareils.sort((a,b)=>b.en_ligne-a.en_ligne||ipNum(a.ip)-ipNum(b.ip));
+  $('resume').textContent=d.erreur?'Scan en échec : '+d.erreur:
+    d.scan?l.filter(a=>a.en_ligne).length+' en ligne · '+l.length+' connus · '+l.filter(a=>(a.risques||[]).length).length+' à risque · dernier scan '+d.scan.slice(11)+' · annonces reçues : '+(Object.entries(d.annonces).map(([k,n])=>k+' '+n).join(', ')||'aucune')+' · version '+d.version:'Premier scan en cours…';
+  if(d.maj){const b=el('button','','Installer la version '+d.maj);$('resume').append(' ',b);
+    b.onclick=()=>{b.disabled=true;fetch('/maj',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}}
+  options('fport','Tous les ports',l.flatMap(a=>a.ports));
+  options('ffab','Tous les fabricants',l.map(a=>a.fabricant).filter(Boolean));
+  lignes=l.map(a=>{
+    const r=el('div','row'+(a.en_ligne?' on':'')),m=el('div','mid');
+    const dot=el('span','dot');dot.setAttribute('role','img');dot.setAttribute('aria-label',a.en_ligne?'En ligne':'Hors ligne');
+    m.append(el('div','nom',a.nom||a.hote||a.modele||a.fabricant||'Appareil inconnu'),
+      el('div','sec',[a.mac,a.nom&&a.hote,a.fabricant].filter(Boolean).join(' · ')+(a.en_ligne?'':' · vu le '+quand(a.dernier))));
+    const tech=el('div','sec libre',[a.modele,a.fw&&'firmware '+a.fw].filter(Boolean).join(' · '));
+    a.ports.forEach((p,i)=>{
+      const n=parseInt(p),modele=OUVRE[n];
+      tech.append(i?', ':(tech.textContent?' · ':'')+'ports ');
+      if(!modele)return tech.append(p);
+      const lien=el('a','',p);lien.href=modele.replace('@',a.ip+':'+n);lien.target='_blank';lien.rel='noopener noreferrer';
+      lien.title='Ouvrir '+lien.href;tech.append(lien)});
+    if(tech.textContent)m.append(tech);
+    (a.risques||[]).forEach(x=>m.append(el('div','risque libre','⚠ '+x)));
+    if(a.commentaire)m.append(el('div','note libre',a.commentaire));
+    const b=el('div','actions');
+    [['nom','Renommer','Nom de cet appareil',a.nom||a.hote],['commentaire','Commenter','Commentaire sur cet appareil',a.commentaire]]
+    .forEach(([champ,libelle,question,valeur])=>{
+      const x=el('button','',libelle);b.append(x);
+      x.onclick=async()=>{const n=prompt(question,valeur);if(n==null)return;
+        await fetch('/nom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac,[champ]:n.trim()})});charger()}});
+    const coupe=a.ip.lastIndexOf('.')+1,ip=el('span','ip',a.ip.slice(0,coupe)); // IP entière, fin mise en avant
+    ip.append(el('b','',a.ip.slice(coupe)));
+    r.append(dot,ip,m,b);return {a,r,t:(a.ip+' '+m.textContent).toLowerCase()}});
+  filtrer();
+  journal=d.journal;
+  options('jtype','Tous les évènements',journal.map(genre));
+  filtrerJournal();
+}
+charger();setInterval(charger,10000);
+</script></html>
