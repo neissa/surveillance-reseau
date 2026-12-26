@@ -44,7 +44,30 @@ jobs:
           cargo build --release --target x86_64-apple-darwin
           lipo -create -output ${{ matrix.paquet }} ${{ matrix.produit }} target/x86_64-apple-darwin/release/surveillance-reseau
           lipo -archs ${{ matrix.paquet }}
-          mkdir dmg && cp ${{ matrix.paquet }} dmg/surveillance-reseau
+          # Une vraie application : sans elle, macOS bloque l'accès au réseau local sans rien demander.
+          APP="dmg/Surveillance reseau.app"
+          mkdir -p "$APP/Contents/MacOS"
+          cp ${{ matrix.paquet }} "$APP/Contents/MacOS/surveillance-reseau"
+          VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Surveillance reseau</string>
+            <key>CFBundleIdentifier</key><string>io.github.neissa.surveillance-reseau</string>
+            <key>CFBundleExecutable</key><string>surveillance-reseau</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$VERSION</string>
+            <key>CFBundleVersion</key><string>$VERSION</string>
+            <key>LSUIElement</key><true/>
+            <key>NSLocalNetworkUsageDescription</key><string>Pour lister les appareils de votre réseau local et vérifier ce qu'ils exposent.</string>
+          </dict></plist>
+          EOF
+          plutil -lint "$APP/Contents/Info.plist"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          "$APP/Contents/MacOS/surveillance-reseau" --diagnostic
+          ln -s /Applications dmg/Applications
           hdiutil create -volname "Surveillance reseau" -srcfolder dmg -format UDZO ${{ matrix.paquet }}.dmg
       - uses: actions/upload-artifact@v4
         with:

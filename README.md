@@ -31,9 +31,12 @@ Sous Windows :
 Sous macOS :
 
 1. Téléchargez `surveillance-reseau-macos.dmg` dans les [publications](https://github.com/neissa/surveillance-reseau/releases/latest) et ouvrez-le.
-2. Glissez `surveillance-reseau` dans Applications, puis double-cliquez dessus : une fenêtre de Terminal s'ouvre, à laisser ouverte.
-3. Au premier lancement, macOS refuse un programme non signé : cliquez « Terminé », puis Réglages Système → Confidentialité et sécurité → « Ouvrir quand même ».
-4. Ouvrez <http://127.0.0.1:8737>. Les données sont rangées dans le dossier `surveillance-reseau` de votre dossier personnel.
+2. Glissez « Surveillance reseau » dans Applications, puis double-cliquez dessus.
+3. Au premier lancement, macOS refuse une application non signée : cliquez « Terminé », puis Réglages Système → Confidentialité et sécurité → « Ouvrir quand même ».
+4. Acceptez la demande d'accès au réseau local : sans elle, macOS empêche l'application de voir les autres appareils.
+5. La page <http://127.0.0.1:8737> s'ouvre toute seule. L'application n'a ni fenêtre ni icône : un nouveau double-clic rouvre la page, et le bouton « Quitter » de la page l'arrête.
+
+Les données sont rangées dans le dossier `surveillance-reseau` de votre dossier personnel.
 
 Sous Windows, une icône bleue apparaît dans la zone de notification. Son menu propose d'ouvrir l'application, de rechercher une mise à jour, de l'installer et de quitter. Pour recevoir les annonces des appareils, le pare-feu doit autoriser le programme en entrée sur les ports UDP 67, 1900, 5353 et 5683.
 
@@ -89,7 +92,7 @@ Chaque push lance les tests, la compilation et le diagnostic du vrai programme s
 - Le scan suppose un réseau en /24 sur l'interface par défaut.
 - Seul le réseau où l'ordinateur se trouve est consultable ; les données des autres attendent dans leur fichier.
 - Après un changement de réseau, l'écoute passive ne reprend qu'au prochain lancement du programme.
-- Sous macOS : pas d'icône ni de notification, la mise à jour se lance depuis la page ; cette version est compilée et testée automatiquement, mais peu essayée en conditions réelles.
+- Sous macOS : pas d'icône ni de notification, la mise à jour se lance depuis la page, et l'exécutable seul (hors application) ne voit pas le réseau local sans `sudo` ; cette version est compilée et testée automatiquement, mais peu essayée en conditions réelles.
 - Le firmware des caméras n'est pas lisible sans leurs identifiants.
 - Un appareil qui change d'adresse MAC (adresse privée des téléphones) apparaît comme nouveau.
 - Les mises à jour ne sont pas signées : le programme se fie à HTTPS et à ce dépôt.

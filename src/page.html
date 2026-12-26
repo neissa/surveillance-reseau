@@ -147,6 +147,8 @@ async function charger(){
     d.scan?(d.reseau?'Réseau « '+d.reseau+' » · ':'')+l.filter(a=>a.en_ligne).length+' en ligne · '+l.length+' connus · '+l.filter(a=>(a.risques||[]).length).length+' à risque · '+l.filter(a=>!a.confiance).length+' non reconnus · dernier scan '+d.scan.slice(11)+' · annonces reçues : '+(Object.entries(d.annonces).map(([k,n])=>k+' '+n).join(', ')||'aucune')+' · version '+d.version:'Premier scan en cours…';
   if(nr){const b=el('button','','Surveiller ce réseau');$('resume').append(' ',b);
     b.onclick=async()=>{b.disabled=true;b.textContent='Premier scan en cours…';await fetch('/reseau',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}}
+  if(/Mac/.test(navigator.platform)){const q=el('button','','Quitter');$('resume').append(' ',q);
+    q.onclick=()=>{if(confirm('Arrêter la surveillance ? Relancez l\'application pour la reprendre.'))fetch('/quitter',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}}
   if(d.maj){const b=el('button','','Installer la version '+d.maj);$('resume').append(' ',b);
     b.onclick=()=>{b.disabled=true;fetch('/maj',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}}
   const rv=el('button','',d.reverification?'Vérification en cours…':'Revérifier les risques');rv.disabled=d.reverification;$('resume').append(' ',rv);

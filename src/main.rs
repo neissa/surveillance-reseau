@@ -557,6 +557,10 @@ fn installer() -> Result<(), Box<dyn Error>> {
         let _ = std::fs::rename(&vieux, &exe);
         return Err(err.into());
     }
+    if let Some(app) = exe.ancestors().nth(3).filter(|_| en_application()) {
+        // l'application a changé : sa signature locale est à refaire, sinon macOS tue le programme
+        let _ = commande("codesign").args(["--force", "--deep", "--sign", "-"]).arg(app).status();
+    }
     let mut suite = std::process::Command::new(&exe);
     suite.args(std::env::args_os().skip(1));
     // Mac : la nouvelle version prend la place de celle-ci dans le même Terminal. Lancée à côté,
@@ -1321,6 +1325,7 @@ fn servir() {
                         }
                         (202, "text/plain", String::new())
                     }
+                    "/quitter" => std::process::exit(0), // bouton de la page sur Mac, où il n'y a pas d'icône
                     "/maj" => {
                         mettre_a_jour();
                         (202, "text/plain", String::new())
@@ -1364,9 +1369,19 @@ fn diagnostic() -> bool {
     })
 }
 
+/// Vrai si ce programme est celui d'une application Mac (« Surveillance reseau.app », fabriquée par la CI).
+fn en_application() -> bool {
+    cfg!(target_os = "macos")
+        && std::env::current_exe().is_ok_and(|e| e.to_string_lossy().contains(".app/Contents/MacOS/"))
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--diagnostic") {
         std::process::exit(if diagnostic() { 0 } else { 1 });
+    }
+    if en_application() {
+        // ni fenêtre ni icône sur Mac : le double-clic ouvre la page, que le programme tourne déjà ou non
+        let _ = commande("open").arg(format!("http://127.0.0.1:{PORT}")).spawn();
     }
     trace::installer(); // avant tout le reste : les erreurs vont dans surveillance.log s'il n'y a pas de console
     LazyLock::force(&CONFIG); // lit (ou crée) config.json dès le lancement
