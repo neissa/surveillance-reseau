@@ -30,6 +30,10 @@ jobs:
         run: test "v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$GITHUB_REF_NAME"
       - run: cargo test --release
       - run: cargo build --release
+      # Le vrai programme, sur une vraie machine : trouve la passerelle et scanne le réseau (voir `diagnostic`).
+      - name: Diagnostic
+        shell: bash
+        run: ${{ matrix.produit }} --diagnostic
       - run: cp ${{ matrix.produit }} ${{ matrix.paquet }}
         shell: bash
       # Mac : un seul exécutable pour Intel et Apple Silicon, et un DMG qui le garde exécutable après téléchargement.

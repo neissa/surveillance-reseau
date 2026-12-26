@@ -1343,7 +1343,31 @@ fn servir() {
     }
 }
 
+/// Option `--diagnostic` : essaie chaque étape du scan et dit laquelle échoue. Ne touche à aucune donnée.
+/// La CI le lance sur un vrai Windows et un vrai Mac : une étape cassée bloque la publication.
+fn diagnostic() -> bool {
+    let etapes: [(&str, fn() -> Result<String, Box<dyn Error>>); 3] = [
+        ("Adresse de cette machine", || Ok(ip_locale()?.to_string())),
+        ("Passerelle", || passerelle().map(|(mac, ip)| format!("{ip} ({mac})"))),
+        ("Scan du réseau", || scanner().map(|vus| format!("{} appareils", vus.len()))),
+    ];
+    println!("Surveillance réseau {VERSION} : diagnostic");
+    etapes.iter().fold(true, |tout_va, (nom, etape)| match etape() {
+        Ok(resultat) => {
+            println!("OK    {nom} : {resultat}");
+            tout_va
+        }
+        Err(err) => {
+            println!("ÉCHEC {nom} : {err}");
+            false
+        }
+    })
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--diagnostic") {
+        std::process::exit(if diagnostic() { 0 } else { 1 });
+    }
     trace::installer(); // avant tout le reste : les erreurs vont dans surveillance.log s'il n'y a pas de console
     LazyLock::force(&CONFIG); // lit (ou crée) config.json dès le lancement
     let (reveil, attente) = std::sync::mpsc::channel();

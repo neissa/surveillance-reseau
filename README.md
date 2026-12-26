@@ -39,6 +39,8 @@ Sous Windows, une icône bleue apparaît dans la zone de notification. Son menu 
 
 Le premier argument de la ligne de commande choisit le dossier des données ; sans argument, c'est le dossier courant.
 
+Si le scan échoue, lancez le programme avec `--diagnostic` : il essaie chaque étape (adresse de la machine, passerelle, scan), dit laquelle échoue et pourquoi, puis s'arrête sans toucher aux données.
+
 ## Fichiers du dossier de données
 
 | Fichier | Contenu |
@@ -80,7 +82,7 @@ cargo test --release
 cargo build --release
 ```
 
-Chaque push lance les tests et la compilation sur Windows et macOS. Pousser un tag `v1.2.3`, égal à la version de `Cargo.toml`, publie les exécutables.
+Chaque push lance les tests, la compilation et le diagnostic du vrai programme sur Windows et macOS. Pousser un tag `v1.2.3`, égal à la version de `Cargo.toml`, publie les exécutables.
 
 ## Limites connues
 
