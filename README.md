@@ -32,11 +32,16 @@ Sous macOS :
 
 1. Téléchargez `surveillance-reseau-macos.dmg` dans les [publications](https://github.com/neissa/surveillance-reseau/releases/latest) et ouvrez-le.
 2. Glissez « Surveillance reseau » dans Applications, puis double-cliquez dessus.
-3. Au premier lancement, macOS refuse une application non signée : cliquez « Terminé », puis Réglages Système → Confidentialité et sécurité → « Ouvrir quand même ».
-4. Acceptez la demande d'accès au réseau local : sans elle, macOS empêche l'application de voir les autres appareils.
-5. La page <http://127.0.0.1:8737> s'ouvre toute seule. L'application n'a ni fenêtre ni icône : un nouveau double-clic rouvre la page, et le bouton « Quitter » de la page l'arrête.
+3. Au premier lancement, macOS refuse une application non signée : cliquez « Terminé », puis Réglages Système → Confidentialité et sécurité → « Ouvrir quand même ». La page s'ouvre, mais ne voit encore aucun appareil : cliquez « Quitter ».
+4. macOS n'accorde l'accès au réseau local qu'aux applications signées par un développeur Apple, ou aux services lancés en administrateur. Installez donc le service, une fois pour toutes, dans le Terminal :
 
-Les données sont rangées dans le dossier `surveillance-reseau` de votre dossier personnel.
+   ```
+   sudo "/Applications/Surveillance reseau.app/Contents/MacOS/surveillance-reseau" --service
+   ```
+
+5. Ouvrez <http://127.0.0.1:8737>. Le programme démarre désormais tout seul avec le Mac, sans fenêtre ni icône ; un double-clic sur l'application rouvre la page.
+
+Les données sont rangées dans le dossier `surveillance-reseau` de votre dossier personnel. Pour retirer le service : la même commande avec `--sans-service`. Le service tourne en administrateur : c'est le prix de l'accès au réseau local sans signature Apple.
 
 Sous Windows, une icône bleue apparaît dans la zone de notification. Son menu propose d'ouvrir l'application, de rechercher une mise à jour, de l'installer et de quitter. Pour recevoir les annonces des appareils, le pare-feu doit autoriser le programme en entrée sur les ports UDP 67, 1900, 5353 et 5683.
 
@@ -92,7 +97,7 @@ Chaque push lance les tests, la compilation et le diagnostic du vrai programme s
 - Le scan suppose un réseau en /24 sur l'interface par défaut.
 - Seul le réseau où l'ordinateur se trouve est consultable ; les données des autres attendent dans leur fichier.
 - Après un changement de réseau, l'écoute passive ne reprend qu'au prochain lancement du programme.
-- Sous macOS : pas d'icône ni de notification, la mise à jour se lance depuis la page, et l'exécutable seul (hors application) ne voit pas le réseau local sans `sudo` ; cette version est compilée et testée automatiquement, mais peu essayée en conditions réelles.
+- Sous macOS : pas d'icône ni de notification, la mise à jour se lance depuis la page, et le programme ne voit le réseau local qu'installé en service (voir Installation) ; cette version est compilée et testée automatiquement, mais peu essayée en conditions réelles.
 - Le firmware des caméras n'est pas lisible sans leurs identifiants.
 - Un appareil qui change d'adresse MAC (adresse privée des téléphones) apparaît comme nouveau.
 - Les mises à jour ne sont pas signées : le programme se fie à HTTPS et à ce dépôt.

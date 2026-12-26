@@ -67,6 +67,12 @@ jobs:
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict "$APP"
           "$APP/Contents/MacOS/surveillance-reseau" --diagnostic
+          # Le service, seul mode qui voit le réseau local sur un Mac : installé, interrogé, retiré.
+          sudo "$APP/Contents/MacOS/surveillance-reseau" --service
+          sleep 20
+          curl -sf http://127.0.0.1:8737/api | jq -e '.erreur == "" and .nouveau_reseau.ip != null'
+          sudo "$APP/Contents/MacOS/surveillance-reseau" --sans-service
+          ! curl -sf -m 3 http://127.0.0.1:8737/api
           ln -s /Applications dmg/Applications
           hdiutil create -volname "Surveillance reseau" -srcfolder dmg -format UDZO ${{ matrix.paquet }}.dmg
       - uses: actions/upload-artifact@v4

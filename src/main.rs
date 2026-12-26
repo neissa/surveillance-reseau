@@ -1375,9 +1375,50 @@ fn en_application() -> bool {
         && std::env::current_exe().is_ok_and(|e| e.to_string_lossy().contains(".app/Contents/MacOS/"))
 }
 
+/// Options `--service` et `--sans-service`, à lancer avec sudo : macOS démarre alors lui-même le programme,
+/// en administrateur, à chaque allumage. C'est le seul mode où macOS le laisse voir le réseau local :
+/// il ne propose pas cette autorisation à une application qui n'est pas signée par un développeur Apple.
+#[cfg(target_os = "macos")]
+fn service(installer: bool) -> Result<(), Box<dyn Error>> {
+    const FICHE: &str = "/Library/LaunchDaemons/io.github.neissa.surveillance-reseau.plist";
+    let _ = commande("launchctl").args(["bootout", "system", FICHE]).stderr(std::process::Stdio::null()).status(); // l'ancien, s'il tourne
+    if !installer {
+        std::fs::remove_file(FICHE)?;
+        println!("Service retiré : le programme ne se lance plus tout seul.");
+        return Ok(());
+    }
+    // sudo garde le dossier personnel de l'utilisateur : les données restent dans le sien, pas dans celui de root
+    let donnees = std::path::PathBuf::from(std::env::var("HOME")?).join("surveillance-reseau");
+    std::fs::create_dir_all(&donnees)?;
+    // shortcut: chemins écrits tels quels dans le XML ; à échapper si un dossier contient « & » ou « < ».
+    let fiche = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n\
+         <key>Label</key><string>io.github.neissa.surveillance-reseau</string>\n\
+         <key>ProgramArguments</key><array><string>{}</string><string>{}</string></array>\n\
+         <key>RunAtLoad</key><true/>\n</dict></plist>\n",
+        std::env::current_exe()?.display(),
+        donnees.display()
+    );
+    std::fs::write(FICHE, fiche)?;
+    if !commande("launchctl").args(["bootstrap", "system", FICHE]).status()?.success() {
+        return Err("launchctl a refusé le service".into());
+    }
+    println!("Service installé : ouvrez http://127.0.0.1:{PORT}  (données : {})", donnees.display());
+    Ok(())
+}
+
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--diagnostic") {
+    let option = std::env::args().nth(1).unwrap_or_default();
+    if option == "--diagnostic" {
         std::process::exit(if diagnostic() { 0 } else { 1 });
+    }
+    #[cfg(target_os = "macos")]
+    if option == "--service" || option == "--sans-service" {
+        if let Err(err) = service(option == "--service") {
+            println!("ÉCHEC : {err} (cette option se lance avec sudo)");
+            std::process::exit(1);
+        }
+        return;
     }
     if en_application() {
         // ni fenêtre ni icône sur Mac : le double-clic ouvre la page, que le programme tourne déjà ou non
