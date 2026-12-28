@@ -23,7 +23,9 @@ h2{font-size:13px;font-weight:400;text-transform:uppercase;color:var(--sec);marg
 .mid .libre{white-space:normal}
 .risque{color:var(--bad);font-size:15px}
 button{font:inherit;font-size:15px;color:var(--acc);background:none;border:0;padding:5px 8px;border-radius:8px;cursor:pointer}
-.actions{flex:none;display:flex;flex-direction:column;align-items:flex-end}
+.actions{flex:none;display:flex}
+.ic{padding:6px;line-height:0}.ic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ic.ok{color:var(--ok)}.ic[aria-expanded=true]{background:var(--sep)}button:disabled{opacity:.4;cursor:default}
 .note{font-size:15px;font-style:italic}
 .inconnu{margin-left:8px;font-size:13px;font-weight:400;color:#b25000}
 @media(prefers-color-scheme:dark){.inconnu{color:#ff9f0a}}
@@ -155,6 +157,8 @@ async function charger(){
   rv.onclick=async()=>{rv.disabled=true;await fetch('/audit',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});charger()};
   options('fport','Tous les ports',l.flatMap(a=>a.ports));
   options('ffab','Tous les fabricants',l.map(a=>a.fabricant).filter(Boolean));
+  const ic=(dessin,libelle)=>{const x=el('button','ic');x.title=libelle;x.setAttribute('aria-label',libelle);
+    x.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+dessin+'"/></svg>';return x};
   lignes=l.map(a=>{
     const r=el('div','row'+(a.en_ligne?' on':'')),m=el('div','mid');
     const dot=el('span','dot');dot.setAttribute('role','img');dot.setAttribute('aria-label',a.en_ligne?'En ligne':'Hors ligne');
@@ -172,18 +176,19 @@ async function charger(){
     (a.risques||[]).forEach(x=>m.append(el('div','risque libre','⚠ '+x)));
     if(a.commentaire)m.append(el('div','note libre',a.commentaire));
     const b=el('div','actions');
-    [['nom','Renommer','Nom de cet appareil',a.nom||a.hote],['commentaire','Commenter','Commentaire sur cet appareil',a.commentaire]]
-    .forEach(([champ,libelle,question,valeur])=>{
-      const x=el('button','',libelle);b.append(x);
+    [['nom','Renommer','Nom de cet appareil',a.nom||a.hote,'M4 20h4L19 9l-4-4L4 16z'],['commentaire','Commenter','Commentaire sur cet appareil',a.commentaire,'M4 5h16v11H9l-5 4z']]
+    .forEach(([champ,libelle,question,valeur,dessin])=>{
+      const x=ic(dessin,libelle);b.append(x);
       x.onclick=async()=>{const n=prompt(question,valeur);if(n==null)return;
         await fetch('/nom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac,[champ]:n.trim()})});charger()}});
-    const c=el('button','',a.confiance?'Retirer la confiance':'Marquer connu');b.append(c);
+    const c=ic('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6',a.confiance?'Connu : retirer la confiance':'Marquer connu');b.append(c);
+    if(a.confiance)c.classList.add('ok');
     c.onclick=async()=>{await fetch('/nom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac,confiance:!a.confiance})});charger()};
-    if(a.en_ligne){const enCours=d.reverification||d.reverifications.includes(a.mac),v=el('button','',enCours?'Vérification…':'Revérifier');v.disabled=enCours;b.append(v);
+    if(a.en_ligne){const enCours=d.reverification||d.reverifications.includes(a.mac),v=ic('M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5',enCours?'Vérification en cours…':'Revérifier les risques');v.disabled=enCours;b.append(v);
       v.onclick=async()=>{v.disabled=true;await fetch('/audit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mac:a.mac})});charger()}}
     const coupe=a.ip.lastIndexOf('.')+1,ip=el('span','ip',a.ip.slice(0,coupe)); // IP entière, fin mise en avant
     ip.append(el('b','',a.ip.slice(coupe)));
-    const xp=el('button','','Présence');b.append(xp);
+    const xp=ic('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2','Présence sur 7 jours');b.append(xp);
     const montrer=f=>{xp.setAttribute('aria-expanded',!!f);r.classList.toggle('pres',!!f);if(f)r.append(f)};
     xp.onclick=()=>{let f=frises.get(a.mac);
       if(f){frises.delete(a.mac);f.remove();montrer()}
